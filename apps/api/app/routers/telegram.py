@@ -1,6 +1,6 @@
 """Telegram webhook: allowlist, /start binding, /model picker, root agent reply."""
 import httpx
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Request, HTTPException
 from sqlalchemy.orm import Session
 from ..db import SessionLocal
 from ..config import get_settings
@@ -171,20 +171,46 @@ def _handle_callback(s, cb: dict):
         db.close()
 
 
+# Telegram redelivers an update until the webhook answers 200 in time. A slow
+# model call (the Nous phone relay allows up to 150s) used to block the
+# handler, so Telegram retried and each retry sent another reply (2026-11-20).
+# Now message handling runs in a background task and redeliveries are deduped.
+_SEEN_UPDATE_IDS = {}
+
+
+def _update_seen(update: dict) -> bool:
+    uid = update.get("update_id")
+    if uid is None:
+        return False
+    if uid in _SEEN_UPDATE_IDS:
+        return True
+    _SEEN_UPDATE_IDS[uid] = None
+    if len(_SEEN_UPDATE_IDS) > 2000:
+        _SEEN_UPDATE_IDS.popitem(last=False)
+    return False
+
+
 @router.post("/webhook")
-async def webhook(request: Request):
+async def webhook(request: Request, background_tasks: BackgroundTasks):
     s = get_settings()
     if s.telegram_webhook_secret:
         got = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
         if got != s.telegram_webhook_secret:
             raise HTTPException(403, "bad_secret")
     update = await request.json()
+    if _update_seen(update):
+        return {"ok": True}  # redelivery of an update we already accepted
     cb = update.get("callback_query")
     if cb:
         return _handle_callback(s, cb)
     message = update.get("message") or update.get("edited_message")
     if not message:
         return {"ok": True}
+    background_tasks.add_task(_handle_message, s, message)
+    return {"ok": True}
+
+
+def _handle_message(s, message: dict):
     chat_id = message["chat"]["id"]
     from_user = message.get("from", {})
     tg_id = str(from_user.get("id", ""))
