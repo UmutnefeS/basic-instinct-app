@@ -87,6 +87,15 @@ class Site(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class ServiceSetting(Base):
+    """Service-wide runtime settings (not user-scoped), e.g. the fresh Nous
+    relay tunnel URL pushed by the phone watchdog."""
+    __tablename__ = "service_settings"
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class Memory(Base):
     __tablename__ = "memories"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)

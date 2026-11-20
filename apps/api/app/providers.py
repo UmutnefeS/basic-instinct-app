@@ -21,6 +21,9 @@ PROVIDERS = {
         "key_env": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
         # Phone Hermes default profile + Render Hermes live config.
         "models": ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite"),
+        # Auto-fallback prefers 3.5-flash-lite: larger free daily quota (~500
+        # req/day) than the other Flash models (2026-11-19 measurement).
+        "fallback_model": "gemini-3.5-flash-lite",
     },
     "openrouter": {
         "label": "OpenRouter",

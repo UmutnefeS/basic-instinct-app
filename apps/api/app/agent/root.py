@@ -4,9 +4,19 @@ import os
 import httpx
 from sqlalchemy.orm import Session
 from ..config import get_settings
-from ..models import User, Connector, VaultItem, Memory
-from ..providers import PROVIDERS, selection
+from ..models import User, Connector, VaultItem, Memory, ServiceSetting
+from ..providers import PROVIDERS, selection, provider_key, provider_base_url
 from .tools import TOOL_SPECS, DISPATCH
+
+# When the selected provider is the Nous phone relay and it cannot be reached
+# (tunnel down / phone off), the turn automatically falls through this chain,
+# first entry with a configured key wins. Nous stays the primary; the fallback
+# only answers while Nous is unreachable.
+FALLBACK_ORDER = ("ninerouter", "gemini", "groq", "openrouter")
+
+
+class _ProviderDown(Exception):
+    """The provider endpoint itself failed (connection, timeout, HTTP/API error)."""
 
 ROOT_PROMPT_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "prompts", "ROOT.md")
 
@@ -34,24 +44,43 @@ def _context(db: Session, user: User) -> str:
     return "\n".join(lines)
 
 
-def run(db: Session, user: User, user_message: str) -> str:
-    s = get_settings()
-    pid, base_url, api_key, model = selection(user, s)
-    if not api_key:
-        if pid:
-            return (PROVIDERS[pid]["label"] + " is selected but its API key is not configured. "
-                    "Pick another provider with /model.")
-        return "Model is not configured. Set OPENAI_API_KEY."
-    system = _load_root_prompt() + "\n\n" + _context(db, user)
-    messages = [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user_message},
-    ]
+def _relay_base_url_override(db: Session) -> str:
+    """Fresh tunnel URL pushed by the phone (service_settings), if any."""
+    try:
+        row = db.get(ServiceSetting, "nous_relay_base_url")
+    except Exception:
+        return ""
+    return (row.value or "").strip() if row else ""
+
+
+def _candidates(db: Session, pid: str, base_url: str, api_key: str, model: str):
+    """Provider attempts in order: the user's selection, then (Nous only) the
+    free fallback chain so a tunnel outage never leaves the bot silent."""
+    if pid == "nous":
+        override = _relay_base_url_override(db)
+        if override:
+            base_url = override
+    cands = [(pid, base_url, api_key, model)]
+    if pid == "nous":
+        for fp in FALLBACK_ORDER:
+            key = provider_key(fp)
+            if not key:
+                continue
+            p = PROVIDERS[fp]
+            cands.append((fp, provider_base_url(fp), key, p.get("fallback_model") or p["models"][0]))
+    return cands
+
+
+def _chat_loop(db: Session, user: User, base_messages: list,
+               pid: str, base_url: str, api_key: str, model: str) -> str:
+    """One provider attempt: chat.completions with the tool loop (max 8).
+    Raises _ProviderDown when the endpoint itself fails."""
     headers = {"Authorization": "Bearer " + api_key, "Content-Type": "application/json"}
     url = base_url.rstrip("/") + "/chat/completions"
     p = PROVIDERS.get(pid) or {}
     extra_body = dict(p.get("extra_body") or {})
     timeout = p.get("timeout", 90)
+    messages = list(base_messages)
     with httpx.Client(timeout=timeout) as client:
         for _ in range(8):
             payload = {"model": model, "messages": messages, "tools": TOOL_SPECS, "tool_choice": "auto"}
@@ -60,12 +89,11 @@ def run(db: Session, user: User, user_message: str) -> str:
                 r = client.post(url, headers=headers, json=payload)
                 data = r.json()
             except Exception as e:
-                if pid == "nous":
-                    return ("Nous (telefon üzerinden) şu an yanıt vermiyor; telefon kapalı ya da tünel "
-                            "düşmüş olabilir. /model ile Groq, Gemini veya OpenRouter'a geçebilirsin.")
-                return "Model request failed: " + str(e)
+                raise _ProviderDown("Model request failed: " + str(e))
+            if r.status_code >= 400:
+                raise _ProviderDown("Model request failed: HTTP " + str(r.status_code))
             if "error" in data:
-                return "Model error: " + str(data["error"].get("message", data["error"]))
+                raise _ProviderDown("Model error: " + str(data["error"].get("message", data["error"])))
             choice = data.get("choices", [{}])[0]
             msg = choice.get("message", {})
             tool_calls = msg.get("tool_calls")
@@ -83,3 +111,36 @@ def run(db: Session, user: User, user_message: str) -> str:
                 result = handler(db, user.id, **args) if handler else {"error": "unknown tool " + name}
                 messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps(result)})
     return "I reached my tool-step limit for this request. Please try a simpler ask."
+
+
+def run(db: Session, user: User, user_message: str) -> str:
+    s = get_settings()
+    pid, base_url, api_key, model = selection(user, s)
+    if not api_key:
+        if pid:
+            return (PROVIDERS[pid]["label"] + " is selected but its API key is not configured. "
+                    "Pick another provider with /model.")
+        return "Model is not configured. Set OPENAI_API_KEY."
+    system = _load_root_prompt() + "\n\n" + _context(db, user)
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user_message},
+    ]
+    failures = []
+    for i, (cpid, cbase, ckey, cmodel) in enumerate(_candidates(db, pid, base_url, api_key, model)):
+        try:
+            text = _chat_loop(db, user, messages, cpid, cbase, ckey, cmodel)
+        except _ProviderDown as e:
+            print("[root] provider %s down: %s" % (cpid or "default", e))
+            failures.append((cpid, str(e)))
+            continue
+        if i > 0:
+            text = ("Nous (telefon) şu an yanıt vermiyor; bu yanıt otomatik olarak " +
+                    PROVIDERS[cpid]["label"] +
+                    " üzerinden geldi. Ayar değiştirmene gerek yok, tünel açılınca yine Nous kullanılır.\n\n" + text)
+        return text
+    if pid == "nous":
+        return ("Nous (telefon üzerinden) şu an yanıt vermiyor ve yedek sağlayıcılar da ulaşılamadı. "
+                "Telefon kapalı ya da tünel düşmüş olabilir. /model ile Groq, Gemini veya OpenRouter'a "
+                "geçebilirsin.")
+    return failures[0][1] if failures else "Model request failed."

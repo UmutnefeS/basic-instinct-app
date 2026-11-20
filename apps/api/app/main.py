@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from .db import init_db
 from .auth import router as auth_router
-from .routers import workspace, vault, connectors, trusted, invites, telegram, mail, sites
+from .routers import workspace, vault, connectors, trusted, invites, telegram, mail, sites, relay
 
 app = FastAPI(title="Basic Instinct API")
 app.add_middleware(
@@ -23,6 +23,8 @@ for r in (auth_router, workspace.router, vault.router, connectors.router,
     app.include_router(r, prefix="/api")
 # Telegram webhook stays at root (/telegram/webhook) for a stable public path.
 app.include_router(telegram.router)
+# Phone relay self-registration (/api/relay/url).
+app.include_router(relay.router)
 # Owner-only published sites (/sites/<id>), session-cookie gated.
 app.include_router(sites.router)
 
