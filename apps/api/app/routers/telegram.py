@@ -85,9 +85,15 @@ def _send_agent_reply(token: str, chat_id, text: str, user_id: str):
     cleaned, embedded = _strip_data_images(text or "")
     photos = embedded + photos
     if cleaned.strip():
-        _send(token, chat_id, cleaned.strip())
+        receipt = _send(token, chat_id, cleaned.strip()) or {}
+        print('[telegram] sendMessage ok=%s message_id=%s' %
+              (receipt.get('ok'), (receipt.get('result') or {}).get('message_id')), flush=True)
     for content, ctype in photos[:3]:
-        _send_photo(token, chat_id, content, ctype)
+        receipt = _send_photo(token, chat_id, content, ctype) or {}
+        print('[telegram] sendPhoto ok=%s message_id=%s bytes=%s' %
+              (receipt.get('ok'), (receipt.get('result') or {}).get('message_id'), len(content)), flush=True)
+        if not receipt.get('ok'):
+            _send(token, chat_id, 'Görsel hazırlandı ama Telegram fotoğrafı kabul etmedi. Gönderim tamamlanmadı.')
 
 
 def _answer(token: str, cb_id: str, text: str = ""):

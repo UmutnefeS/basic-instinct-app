@@ -119,6 +119,8 @@ def _is_image_request(text: str) -> bool:
     # Route explicit creation requests here so it cannot substitute a drawing
     # or a fabricated base64 block for the actual image-generation service.
     t = text.casefold()
+    if re.search(r'\b(oluşturma|olusturma|üretme|uretme|çizme|cizme)\b', t):
+        return False
     image = re.search(r'\b(görsel\w*|gorsel\w*|resim\w*|fotoğraf\w*|fotograf\w*|image|picture)\b', t)
     create = re.search(r'\b(oluştur\w*|olustur\w*|üret\w*|uret\w*|çiz\w*|ciz\w*|generate|create|draw)\b', t)
     return bool(image and create and len(text) <= 1500)
@@ -175,6 +177,7 @@ def run(db: Session, user: User, user_message: str) -> str:
             print("[root] provider %s down: %s" % (cpid or "default", e))
             failures.append((cpid, str(e)))
             continue
+        print('[root] completed provider=%s model=%s fallback=%s' % (cpid or 'default', cmodel, i > 0), flush=True)
         if i > 0:
             text = ("Nous (telefon) şu an yanıt vermiyor; bu yanıt otomatik olarak " +
                     PROVIDERS[cpid]["label"] +
