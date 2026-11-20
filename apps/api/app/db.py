@@ -32,3 +32,21 @@ def get_db():
 def init_db():
     from . import models  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    _ensure_columns()
+
+
+def _ensure_columns():
+    """Lightweight migration: add columns introduced after the first deploy."""
+    from sqlalchemy import inspect, text
+    try:
+        cols = {c["name"] for c in inspect(engine).get_columns("users")}
+    except Exception:
+        return
+    wanted = {"model_provider": "VARCHAR(40)", "model_name": "VARCHAR(120)"}
+    missing = [n for n in wanted if n not in cols]
+    if not missing:
+        return
+    with engine.begin() as conn:
+        for name in missing:
+            conn.execute(text(f"ALTER TABLE users ADD COLUMN {name} {wanted[name]} DEFAULT ''"))
+            conn.execute(text(f"UPDATE users SET {name} = '' WHERE {name} IS NULL"))

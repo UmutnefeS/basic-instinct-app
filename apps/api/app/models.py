@@ -19,6 +19,8 @@ class User(Base):
     telegram_username: Mapped[str] = mapped_column(String(80), default="")
     agent_local_part: Mapped[str] = mapped_column(String(80), default="")
     connections_paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    model_provider: Mapped[str] = mapped_column(String(40), default="")
+    model_name: Mapped[str] = mapped_column(String(120), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 

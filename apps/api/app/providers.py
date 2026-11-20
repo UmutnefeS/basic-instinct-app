@@ -1,0 +1,74 @@
+"""Provider/model registry for the /model picker.
+
+Model lists come from the real Hermes configurations (phone Termux profiles
+and the Render deployment) and this app's own live config. Free tiers only.
+Keys are read from env at call time so a provider appears as soon as its key
+is set; a provider without a key shows as unavailable in the picker.
+"""
+import os
+
+PROVIDERS = {
+    "groq": {
+        "label": "Groq",
+        "base_url": "https://api.groq.com/openai/v1",
+        "key_env": ("GROQ_API_KEY", "OPENAI_API_KEY"),
+        # Live config of this service (OPENAI_MODEL).
+        "models": ("openai/gpt-oss-120b",),
+    },
+    "gemini": {
+        "label": "Google AI Studio",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "key_env": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+        # Phone Hermes default profile + Render Hermes live config.
+        "models": ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite"),
+    },
+    "openrouter": {
+        "label": "OpenRouter",
+        "base_url": "https://openrouter.ai/api/v1",
+        "key_env": ("OPENROUTER_API_KEY",),
+        # Model the phone Hermes API sessions actually ran on.
+        "models": ("stepfun/step-3.7-flash:free",),
+    },
+    "nous": {
+        "label": "Nous Portal",
+        "base_url": "https://inference-api.nousresearch.com/v1",
+        "key_env": ("NOUS_API_KEY",),
+        # Phone Hermes instinct profile config.
+        "models": ("qwen/qwen4-max:free",),
+    },
+}
+
+
+def provider_key(pid: str) -> str:
+    p = PROVIDERS.get(pid)
+    if not p:
+        return ""
+    for name in p["key_env"]:
+        v = os.getenv(name, "").strip()
+        if v:
+            return v
+    return ""
+
+
+def selection(user, settings):
+    """Effective (provider_id, base_url, api_key, model).
+
+    The user's stored preference wins when it names a known provider+model;
+    otherwise the service default (OPENAI_* env) is used. api_key may be
+    empty; the caller reports that to the user.
+    """
+    pid = (getattr(user, "model_provider", "") or "").strip()
+    model = (getattr(user, "model_name", "") or "").strip()
+    p = PROVIDERS.get(pid)
+    if p and model in p["models"]:
+        return pid, p["base_url"], provider_key(pid), model
+    return "", settings.openai_base_url, settings.openai_api_key, settings.openai_model
+
+
+def describe_current(user, settings) -> str:
+    pid = (getattr(user, "model_provider", "") or "").strip()
+    model = (getattr(user, "model_name", "") or "").strip()
+    p = PROVIDERS.get(pid)
+    if p and model in p["models"]:
+        return model + " via " + p["label"]
+    return settings.openai_model + " (service default)"

@@ -5,6 +5,7 @@ import httpx
 from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import User, Connector, VaultItem, Memory
+from ..providers import PROVIDERS, selection
 from .tools import TOOL_SPECS, DISPATCH
 
 ROOT_PROMPT_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "prompts", "ROOT.md")
@@ -35,18 +36,22 @@ def _context(db: Session, user: User) -> str:
 
 def run(db: Session, user: User, user_message: str) -> str:
     s = get_settings()
-    if not s.openai_api_key:
+    pid, base_url, api_key, model = selection(user, s)
+    if not api_key:
+        if pid:
+            return (PROVIDERS[pid]["label"] + " is selected but its API key is not configured. "
+                    "Pick another provider with /model.")
         return "Model is not configured. Set OPENAI_API_KEY."
     system = _load_root_prompt() + "\n\n" + _context(db, user)
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": user_message},
     ]
-    headers = {"Authorization": "Bearer " + s.openai_api_key, "Content-Type": "application/json"}
-    url = s.openai_base_url.rstrip("/") + "/chat/completions"
+    headers = {"Authorization": "Bearer " + api_key, "Content-Type": "application/json"}
+    url = base_url.rstrip("/") + "/chat/completions"
     with httpx.Client(timeout=90) as client:
         for _ in range(8):
-            payload = {"model": s.openai_model, "messages": messages, "tools": TOOL_SPECS, "tool_choice": "auto"}
+            payload = {"model": model, "messages": messages, "tools": TOOL_SPECS, "tool_choice": "auto"}
             try:
                 r = client.post(url, headers=headers, json=payload)
                 data = r.json()

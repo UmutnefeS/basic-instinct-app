@@ -1,4 +1,4 @@
-"""Telegram webhook: allowlist, /start binding, root agent reply."""
+"""Telegram webhook: allowlist, /start binding, /model picker, root agent reply."""
 import httpx
 from fastapi import APIRouter, Request, HTTPException
 from sqlalchemy.orm import Session
@@ -6,16 +6,127 @@ from ..db import SessionLocal
 from ..config import get_settings
 from ..models import User, Session as Sess
 from ..agent import root
+from ..providers import PROVIDERS, provider_key, describe_current
 
 router = APIRouter(prefix="/telegram", tags=["telegram"])
 API = "https://api.telegram.org"
 
 
-def _send(token: str, chat_id, text: str):
+def _api(token: str, method: str, payload: dict):
     if not token:
-        return
-    with httpx.Client(timeout=30) as client:
-        client.post(f"{API}/bot{token}/sendMessage", json={"chat_id": chat_id, "text": text[:4000]})
+        return None
+    try:
+        with httpx.Client(timeout=30) as client:
+            r = client.post(f"{API}/bot{token}/{method}", json=payload)
+            return r.json()
+    except Exception:
+        return None
+
+
+def _send(token: str, chat_id, text: str, keyboard=None):
+    payload = {"chat_id": chat_id, "text": text[:4000]}
+    if keyboard:
+        payload["reply_markup"] = {"inline_keyboard": keyboard}
+    return _api(token, "sendMessage", payload)
+
+
+def _edit(token: str, chat_id, message_id, text: str, keyboard=None):
+    if not chat_id or not message_id:
+        return None
+    payload = {"chat_id": chat_id, "message_id": message_id, "text": text[:4000]}
+    if keyboard:
+        payload["reply_markup"] = {"inline_keyboard": keyboard}
+    return _api(token, "editMessageText", payload)
+
+
+def _answer(token: str, cb_id: str, text: str = ""):
+    payload = {"callback_query_id": cb_id}
+    if text:
+        payload["text"] = text[:190]
+    return _api(token, "answerCallbackQuery", payload)
+
+
+def _provider_keyboard(user) -> list:
+    cur_p = (user.model_provider or "") if user else ""
+    rows = []
+    for pid, p in PROVIDERS.items():
+        label = p["label"]
+        if pid == cur_p:
+            label = label + " ✓"
+        if not provider_key(pid):
+            label += " (key yok)"
+        rows.append([{"text": label, "callback_data": "m:p:" + pid}])
+    return rows
+
+
+def _model_keyboard(pid: str) -> list:
+    rows = [[{"text": m, "callback_data": "m:s:" + pid + ":" + m}] for m in PROVIDERS[pid]["models"]]
+    rows.append([{"text": "« Geri", "callback_data": "m:back"}])
+    return rows
+
+
+def _menu_text(user, s) -> str:
+    return "Aktif model: " + describe_current(user, s) + "\nSağlayıcı seç:"
+
+
+def _handle_callback(s, cb: dict):
+    token = s.telegram_bot_token
+    cb_id = cb.get("id", "")
+    data = cb.get("data") or ""
+    from_user = cb.get("from") or {}
+    tg_id = str(from_user.get("id", ""))
+    msg = cb.get("message") or {}
+    chat_id = (msg.get("chat") or {}).get("id")
+    message_id = msg.get("message_id")
+    if not data.startswith("m:"):
+        _answer(token, cb_id)
+        return {"ok": True}
+    if s.telegram_allowlist and tg_id not in s.telegram_allowlist:
+        _answer(token, cb_id)
+        return {"ok": True}
+    db: Session = SessionLocal()
+    try:
+        user = db.query(User).filter(User.telegram_user_id == tg_id).first()
+        if not user:
+            _answer(token, cb_id, "Önce Telegram'ı bağla: " + s.public_base_url + "/login")
+            return {"ok": True}
+        if data == "m:back":
+            _edit(token, chat_id, message_id, _menu_text(user, s), _provider_keyboard(user))
+            _answer(token, cb_id)
+            return {"ok": True}
+        parts = data.split(":", 3)
+        if len(parts) == 3 and parts[1] == "p":
+            pid = parts[2]
+            p = PROVIDERS.get(pid)
+            if not p:
+                _answer(token, cb_id, "Bilinmeyen sağlayıcı")
+                return {"ok": True}
+            if not provider_key(pid):
+                _answer(token, cb_id, p["label"] + " için API key tanımlı değil; henüz seçilemez.")
+                return {"ok": True}
+            _edit(token, chat_id, message_id, p["label"] + " — model seç:", _model_keyboard(pid))
+            _answer(token, cb_id)
+            return {"ok": True}
+        if len(parts) == 4 and parts[1] == "s":
+            pid, model = parts[2], parts[3]
+            p = PROVIDERS.get(pid)
+            if not p or model not in p["models"]:
+                _answer(token, cb_id, "Bilinmeyen model")
+                return {"ok": True}
+            if not provider_key(pid):
+                _answer(token, cb_id, p["label"] + " için API key tanımlı değil.")
+                return {"ok": True}
+            user.model_provider = pid
+            user.model_name = model
+            db.commit()
+            _edit(token, chat_id, message_id,
+                  "Aktif model: " + model + " via " + p["label"] + "\nDeğiştirmek için /model")
+            _answer(token, cb_id, "Kaydedildi")
+            return {"ok": True}
+        _answer(token, cb_id)
+        return {"ok": True}
+    finally:
+        db.close()
 
 
 @router.post("/webhook")
@@ -26,6 +137,9 @@ async def webhook(request: Request):
         if got != s.telegram_webhook_secret:
             raise HTTPException(403, "bad_secret")
     update = await request.json()
+    cb = update.get("callback_query")
+    if cb:
+        return _handle_callback(s, cb)
     message = update.get("message") or update.get("edited_message")
     if not message:
         return {"ok": True}
@@ -55,6 +169,10 @@ async def webhook(request: Request):
             return {"ok": True}
         if not user:
             _send(s.telegram_bot_token, chat_id, f"I don't know you yet. Log in at {s.public_base_url}/login and link Telegram from Preferences.")
+            return {"ok": True}
+        cmd = text.strip().split(" ", 1)[0].split("@", 1)[0].lower()
+        if cmd == "/model":
+            _send(s.telegram_bot_token, chat_id, _menu_text(user, s), _provider_keyboard(user))
             return {"ok": True}
         reply = root.run(db, user, text)
         _send(s.telegram_bot_token, chat_id, reply)
