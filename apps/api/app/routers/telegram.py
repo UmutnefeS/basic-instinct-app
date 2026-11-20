@@ -6,8 +6,7 @@ from ..db import SessionLocal
 from ..config import get_settings
 from ..models import User, Session as Sess, Site
 from ..agent import root
-from ..providers import PROVIDERS, provider_key, describe_current
-from ..publish import publish
+from ..providers import PROVIDERS, provider_key, describe_current, current_pair
 
 router = APIRouter(prefix="/telegram", tags=["telegram"])
 API = "https://api.telegram.org"
@@ -69,7 +68,8 @@ def _model_keyboard(pid: str) -> list:
 
 
 def _menu_text(user, s) -> str:
-    return "Aktif model: " + describe_current(user, s) + "\nSağlayıcı seç:"
+    model, label = current_pair(user, s)
+    return "Current model: " + model + "\nProvider: " + label + "\n\nSağlayıcı seç:"
 
 
 def _handle_callback(s, cb: dict):
@@ -113,17 +113,11 @@ def _handle_callback(s, cb: dict):
                 _answer(token, cb_id)
                 return {"ok": True}
             if action == "go":
-                res = publish(site.html, site.title)
-                if "error" in res:
-                    _answer(token, cb_id, "Yayın hatası: " + res["error"][:150])
-                    return {"ok": True}
                 site.status = "published"
-                site.script_name = res["script_name"]
-                site.token = res["token"]
-                site.url = res["url"]
+                site.url = s.public_base_url.rstrip("/") + "/sites/" + site.id
                 db.commit()
                 _edit(token, chat_id, message_id,
-                      "Yayında: " + site.title + "\nÖzel link (sadece sende, paylaşma):\n" + res["url"])
+                      "Yayında: " + site.title + "\nLink (sadece senin oturumunla açılır, kimseyle paylaşma):\n" + site.url)
                 _answer(token, cb_id, "Yayınlandı")
                 return {"ok": True}
             _answer(token, cb_id)

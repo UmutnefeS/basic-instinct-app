@@ -79,10 +79,22 @@ def selection(user, settings):
     return "", settings.openai_base_url, settings.openai_api_key, settings.openai_model
 
 
-def describe_current(user, settings) -> str:
+def current_pair(user, settings):
+    """(model, provider_label) currently in effect."""
     pid = (getattr(user, "model_provider", "") or "").strip()
     model = (getattr(user, "model_name", "") or "").strip()
     p = PROVIDERS.get(pid)
     if p and model in p["models"]:
-        return model + " via " + p["label"]
-    return settings.openai_model + " (service default)"
+        return model, p["label"]
+    label = "Custom"
+    base = (settings.openai_base_url or "").rstrip("/")
+    for p in PROVIDERS.values():
+        if p["base_url"].rstrip("/") == base:
+            label = p["label"]
+            break
+    return settings.openai_model, label + " (default)"
+
+
+def describe_current(user, settings) -> str:
+    model, label = current_pair(user, settings)
+    return model + " via " + label
