@@ -1,8 +1,34 @@
 """Agent tools. Secrets never returned to the model — only labels/handles."""
 import json
+import httpx
+from urllib.parse import quote
 from sqlalchemy.orm import Session
 from ..models import VaultItem, Connector, Memory, MailMessage, Site
 from ..connectors import google
+
+# Generated images waiting to be attached to the Telegram reply. The free
+# plan runs a single instance, so an in-process handoff is safe; the Telegram
+# layer pops and sends them right after the agent answers.
+PENDING_IMAGES = {}
+
+
+def generate_image(db: Session, user_id: str, prompt: str = "") -> dict:
+    """Free image generation (pollinations.ai, no key) handed to Telegram as a photo."""
+    prompt = (prompt or "").strip()
+    if not prompt:
+        return {"error": "prompt required"}
+    url = "https://image.pollinations.ai/prompt/" + quote(prompt) + "?width=1024&height=1024&nologo=true"
+    try:
+        with httpx.Client(timeout=90, follow_redirects=True) as client:
+            r = client.get(url)
+    except Exception as e:
+        return {"error": "image generation failed: " + str(e)}
+    ctype = r.headers.get("content-type", "")
+    if r.status_code != 200 or not ctype.startswith("image/") or len(r.content) < 5000:
+        return {"error": "image service failed (HTTP " + str(r.status_code) + ")"}
+    PENDING_IMAGES.setdefault(user_id, []).append((r.content, ctype.split(";")[0]))
+    return {"ok": True, "note": "Image generated; it is attached to your reply as a Telegram photo automatically. "
+            "Do not include any link, markdown image or data URI in your answer."}
 
 
 def vault_list(db: Session, user_id: str) -> dict:
@@ -61,6 +87,7 @@ TOOL_SPECS = [
     {"type": "function", "function": {"name": "remember_preference", "description": "Store a user preference key/value.", "parameters": {"type": "object", "properties": {"key": {"type": "string"}, "value": {"type": "string"}}, "required": ["key", "value"]}}},
     {"type": "function", "function": {"name": "mail_inbox", "description": "List recent inbound agent mail.", "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {"name": "prepare_site", "description": "Save a single-file HTML site draft. Publishing happens ONLY via the user's Telegram confirm button, never by you.", "parameters": {"type": "object", "properties": {"title": {"type": "string"}, "html": {"type": "string"}}, "required": ["title", "html"]}}},
+    {"type": "function", "function": {"name": "generate_image", "description": "Generate an image from a text prompt. The image is sent to the user as a Telegram photo automatically; answer with plain text only.", "parameters": {"type": "object", "properties": {"prompt": {"type": "string"}}, "required": ["prompt"]}}},
 ]
 
 DISPATCH = {
@@ -72,4 +99,5 @@ DISPATCH = {
     "remember_preference": remember_preference,
     "mail_inbox": mail_inbox,
     "prepare_site": prepare_site,
+    "generate_image": generate_image,
 }

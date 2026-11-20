@@ -1,4 +1,6 @@
 """Telegram webhook: allowlist, /start binding, /model picker, root agent reply."""
+import base64
+import re
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Request, HTTPException
 from sqlalchemy.orm import Session
@@ -6,6 +8,7 @@ from ..db import SessionLocal
 from ..config import get_settings
 from ..models import User, Session as Sess, Site
 from ..agent import root
+from ..agent import tools as agent_tools
 from ..providers import PROVIDERS, provider_key, describe_current, current_pair
 
 router = APIRouter(prefix="/telegram", tags=["telegram"])
@@ -37,6 +40,54 @@ def _edit(token: str, chat_id, message_id, text: str, keyboard=None):
     if keyboard:
         payload["reply_markup"] = {"inline_keyboard": keyboard}
     return _api(token, "editMessageText", payload)
+
+
+def _send_photo(token: str, chat_id, content: bytes, ctype: str):
+    if not token or not content:
+        return None
+    ext = "png" if "png" in ctype else ("gif" if "gif" in ctype else "jpg")
+    try:
+        with httpx.Client(timeout=60) as client:
+            r = client.post(f"{API}/bot{token}/sendPhoto",
+                            data={"chat_id": str(chat_id)},
+                            files={"photo": ("image." + ext, content, ctype)})
+            return r.json()
+    except Exception:
+        return None
+
+
+# Models sometimes answer with a raw markdown/base64 image; Telegram would show
+# it as a wall of text. Decode those into real photos instead.
+_DATA_IMG_MD = re.compile(r"!\[[^\]]*\]\(\s*data:image/(png|jpe?g|gif|webp);base64,\s*([A-Za-z0-9+/=\s]+?)\s*\)")
+_DATA_IMG_BARE = re.compile(r"data:image/(png|jpe?g|gif|webp);base64,([A-Za-z0-9+/=\s]{200,})")
+
+
+def _strip_data_images(text: str):
+    photos = []
+
+    def take(m):
+        try:
+            raw = base64.b64decode(re.sub(r"\s+", "", m.group(2)))
+        except Exception:
+            raw = b""
+        if 1000 < len(raw) <= 9_000_000:
+            fmt = m.group(1).lower()
+            photos.append((raw, "image/" + ("jpeg" if fmt in ("jpg", "jpeg") else fmt)))
+        return ""
+
+    text = _DATA_IMG_MD.sub(take, text)
+    text = _DATA_IMG_BARE.sub(take, text)
+    return text, photos
+
+
+def _send_agent_reply(token: str, chat_id, text: str, user_id: str):
+    photos = agent_tools.PENDING_IMAGES.pop(user_id, [])
+    cleaned, embedded = _strip_data_images(text or "")
+    photos = embedded + photos
+    if cleaned.strip():
+        _send(token, chat_id, cleaned.strip())
+    for content, ctype in photos[:3]:
+        _send_photo(token, chat_id, content, ctype)
 
 
 def _answer(token: str, cb_id: str, text: str = ""):
@@ -243,7 +294,7 @@ def _handle_message(s, message: dict):
             _send(s.telegram_bot_token, chat_id, _menu_text(user, s), _provider_keyboard(user))
             return {"ok": True}
         reply = root.run(db, user, text)
-        _send(s.telegram_bot_token, chat_id, reply)
+        _send_agent_reply(s.telegram_bot_token, chat_id, reply, user.id)
         drafts = db.query(Site).filter(Site.user_id == user.id, Site.status == "draft",
                                        Site.notified == False).all()  # noqa: E712
         for d in drafts:
