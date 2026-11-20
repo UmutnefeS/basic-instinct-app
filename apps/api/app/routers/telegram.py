@@ -60,7 +60,9 @@ def _provider_keyboard(user) -> list:
 
 
 def _model_keyboard(pid: str) -> list:
-    rows = [[{"text": m, "callback_data": "m:s:" + pid + ":" + m}] for m in PROVIDERS[pid]["models"]]
+    # Index-based callback data: model ids can exceed Telegram's 64-byte limit.
+    rows = [[{"text": m, "callback_data": "m:s:" + pid + ":" + str(i)}]
+            for i, m in enumerate(PROVIDERS[pid]["models"])]
     rows.append([{"text": "« Geri", "callback_data": "m:back"}])
     return rows
 
@@ -108,9 +110,12 @@ def _handle_callback(s, cb: dict):
             _answer(token, cb_id)
             return {"ok": True}
         if len(parts) == 4 and parts[1] == "s":
-            pid, model = parts[2], parts[3]
+            pid = parts[2]
             p = PROVIDERS.get(pid)
-            if not p or model not in p["models"]:
+            model = ""
+            if p and parts[3].isdigit() and int(parts[3]) < len(p["models"]):
+                model = p["models"][int(parts[3])]
+            if not p or not model:
                 _answer(token, cb_id, "Bilinmeyen model")
                 return {"ok": True}
             if not provider_key(pid):

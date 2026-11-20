@@ -26,8 +26,22 @@ PROVIDERS = {
         "label": "OpenRouter",
         "base_url": "https://openrouter.ai/api/v1",
         "key_env": ("OPENROUTER_API_KEY",),
-        # Model the phone Hermes API sessions actually ran on.
-        "models": ("stepfun/step-3.7-flash:free",),
+        # Config-referenced stepfun/step-3.7-flash:free was delisted; these are
+        # the live :free catalog entries (fetched 2026-11-20).
+        "models": (
+            "baidu/ernie-5.5-flash-preview:free",
+            "dots-studio/dots-3-note-preview:free",
+            "google/gemma-4-26b-a4b-it:free",
+            "google/gemma-4-31b-it:free",
+            "inclusionai/ling-3.2-flash:free",
+            "liquid/lfm-3-1.7b:free",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
+            "nvidia/nemotron-3.5-lightning:free",
+            "nvidia/nemotron-3.5-super-vl:free",
+            "particle-ai/particle-1:free",
+            "recursive/flint-v1.0:free",
+        ),
     },
     "nous": {
         "label": "Nous Portal",
