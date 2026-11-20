@@ -44,13 +44,40 @@ PROVIDERS = {
         ),
     },
     "nous": {
-        "label": "Nous Portal",
-        "base_url": "https://inference-api.nousresearch.com/v1",
-        "key_env": ("NOUS_API_KEY",),
-        # Phone Hermes instinct profile config.
-        "models": ("qwen/qwen4-max:free",),
+        "label": "Nous (telefon)",
+        # Relay: phone Hermes API server over its tunnel. Hermes owns the Nous
+        # OAuth refresh loop; this app never sees or copies those tokens. The
+        # per-request "provider": "nous" body field selects the Nous backend
+        # (gateway api_server: explicit provider overrides are always honored).
+        "base_url": "https://market-advert-tree-usr.trycloudflare.com/p/instinct/v1",
+        "base_url_env": "NOUS_RELAY_BASE_URL",
+        "key_env": ("NOUS_RELAY_API_KEY",),
+        # Free models per portal.nousresearch.com/models (fetched 2026-11-20).
+        "models": (
+            "qwen/qwen4-max:free",
+            "meituan/longcat-2.5:free",
+            "stepfun/step-3.7-flash:free",
+            "tencent/hy4-flash:free",
+            "upstage/solar-mini4:free",
+        ),
+        "extra_body": {"provider": "nous"},
+        "note": "Telefon açık ve tünel aktif olmalı; yanıtlar telefondaki Hermes üzerinden gelir.",
+        # A relay turn runs the phone agent end to end, slower than a direct API.
+        "timeout": 150,
     },
 }
+
+
+def provider_base_url(pid: str) -> str:
+    p = PROVIDERS.get(pid)
+    if not p:
+        return ""
+    env_name = p.get("base_url_env")
+    if env_name:
+        v = os.getenv(env_name, "").strip()
+        if v:
+            return v
+    return p["base_url"]
 
 
 def provider_key(pid: str) -> str:
@@ -75,7 +102,7 @@ def selection(user, settings):
     model = (getattr(user, "model_name", "") or "").strip()
     p = PROVIDERS.get(pid)
     if p and model in p["models"]:
-        return pid, p["base_url"], provider_key(pid), model
+        return pid, provider_base_url(pid), provider_key(pid), model
     return "", settings.openai_base_url, settings.openai_api_key, settings.openai_model
 
 

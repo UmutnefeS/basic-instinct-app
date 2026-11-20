@@ -69,7 +69,11 @@ def _model_keyboard(pid: str) -> list:
 
 def _menu_text(user, s) -> str:
     model, label = current_pair(user, s)
-    return "Current model: " + model + "\nProvider: " + label + "\n\nSağlayıcı seç:"
+    text = "Current model: " + model + "\nProvider: " + label + "\n\nSağlayıcı seç:"
+    notes = [p["label"] + ": " + p["note"] for p in PROVIDERS.values() if p.get("note")]
+    if notes:
+        text += "\n\n" + "\n".join("• " + n for n in notes)
+    return text
 
 
 def _handle_callback(s, cb: dict):
@@ -154,8 +158,11 @@ def _handle_callback(s, cb: dict):
             user.model_provider = pid
             user.model_name = model
             db.commit()
-            _edit(token, chat_id, message_id,
-                  "Aktif model: " + model + " via " + p["label"] + "\nDeğiştirmek için /model")
+            msg = "Aktif model: " + model + " via " + p["label"]
+            if p.get("note"):
+                msg += "\nNot: " + p["note"]
+            msg += "\nDeğiştirmek için /model"
+            _edit(token, chat_id, message_id, msg)
             _answer(token, cb_id, "Kaydedildi")
             return {"ok": True}
         _answer(token, cb_id)

@@ -49,13 +49,20 @@ def run(db: Session, user: User, user_message: str) -> str:
     ]
     headers = {"Authorization": "Bearer " + api_key, "Content-Type": "application/json"}
     url = base_url.rstrip("/") + "/chat/completions"
-    with httpx.Client(timeout=90) as client:
+    p = PROVIDERS.get(pid) or {}
+    extra_body = dict(p.get("extra_body") or {})
+    timeout = p.get("timeout", 90)
+    with httpx.Client(timeout=timeout) as client:
         for _ in range(8):
             payload = {"model": model, "messages": messages, "tools": TOOL_SPECS, "tool_choice": "auto"}
+            payload.update(extra_body)
             try:
                 r = client.post(url, headers=headers, json=payload)
                 data = r.json()
             except Exception as e:
+                if pid == "nous":
+                    return ("Nous (telefon üzerinden) şu an yanıt vermiyor; telefon kapalı ya da tünel "
+                            "düşmüş olabilir. /model ile Groq, Gemini veya OpenRouter'a geçebilirsin.")
                 return "Model request failed: " + str(e)
             if "error" in data:
                 return "Model error: " + str(data["error"].get("message", data["error"]))
