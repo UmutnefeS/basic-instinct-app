@@ -1,12 +1,13 @@
 """Root agent: OpenAI-compatible chat.completions with tool loop (max 8)."""
 import json
 import os
+import re
 import httpx
 from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import User, Connector, VaultItem, Memory, ServiceSetting
 from ..providers import PROVIDERS, selection, provider_key, provider_base_url
-from .tools import TOOL_SPECS, DISPATCH
+from .tools import TOOL_SPECS, DISPATCH, generate_image
 
 # When the selected provider is the Nous phone relay and it cannot be reached
 # (tunnel down / phone off), the turn automatically falls through this chain,
@@ -80,7 +81,7 @@ def _chat_loop(db: Session, user: User, base_messages: list,
     p = PROVIDERS.get(pid) or {}
     extra_body = dict(p.get("extra_body") or {})
     timeout = p.get("timeout", 90)
-    messages = list(base_messages)
+    messages = base_messages
     with httpx.Client(timeout=timeout) as client:
         for _ in range(8):
             payload = {"model": model, "messages": messages, "tools": TOOL_SPECS, "tool_choice": "auto"}
@@ -113,7 +114,21 @@ def _chat_loop(db: Session, user: User, base_messages: list,
     return "I reached my tool-step limit for this request. Please try a simpler ask."
 
 
+def _is_image_request(text: str) -> bool:
+    # The phone relay runs its own agent rather than our local tool loop.
+    # Route explicit creation requests here so it cannot substitute a drawing
+    # or a fabricated base64 block for the actual image-generation service.
+    t = text.casefold()
+    image = re.search(r'\b(görsel\w*|gorsel\w*|resim\w*|fotoğraf\w*|fotograf\w*|image|picture)\b', t)
+    create = re.search(r'\b(oluştur\w*|olustur\w*|üret\w*|uret\w*|çiz\w*|ciz\w*|generate|create|draw)\b', t)
+    return bool(image and create and len(text) <= 1500)
+
+
 def run(db: Session, user: User, user_message: str) -> str:
+    if _is_image_request(user_message):
+        result = generate_image(db, user.id, user_message)
+        return ('Görsel hazır.' if result.get('ok') else
+                'Ücretsiz görsel hizmeti şu an yanıt vermedi. Görsel oluşturulamadı.')
     s = get_settings()
     pid, base_url, api_key, model = selection(user, s)
     if not api_key:
