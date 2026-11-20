@@ -29,6 +29,7 @@ class Settings:
         self.resend_api_key = os.getenv("RESEND_API_KEY", "")
         self.smtp_url = os.getenv("SMTP_URL", "")
         self.session_secret = os.getenv("SESSION_SECRET", "dev-insecure-secret-change-me")
+        self.cloudflare_api_token = os.getenv("CLOUDFLARE_API_TOKEN", "")
         self.invite_cap = int(os.getenv("INVITE_CAP", "25"))
 
 

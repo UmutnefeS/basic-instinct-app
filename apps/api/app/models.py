@@ -73,6 +73,20 @@ class Invite(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class Site(Base):
+    __tablename__ = "sites"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(String(32), ForeignKey("users.id"))
+    title: Mapped[str] = mapped_column(String(200), default="")
+    html: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft|published|discarded
+    notified: Mapped[bool] = mapped_column(Boolean, default=False)
+    script_name: Mapped[str] = mapped_column(String(80), default="")
+    token: Mapped[str] = mapped_column(String(80), default="")
+    url: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class Memory(Base):
     __tablename__ = "memories"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)

@@ -4,9 +4,10 @@ from fastapi import APIRouter, Request, HTTPException
 from sqlalchemy.orm import Session
 from ..db import SessionLocal
 from ..config import get_settings
-from ..models import User, Session as Sess
+from ..models import User, Session as Sess, Site
 from ..agent import root
 from ..providers import PROVIDERS, provider_key, describe_current
+from ..publish import publish
 
 router = APIRouter(prefix="/telegram", tags=["telegram"])
 API = "https://api.telegram.org"
@@ -80,7 +81,7 @@ def _handle_callback(s, cb: dict):
     msg = cb.get("message") or {}
     chat_id = (msg.get("chat") or {}).get("id")
     message_id = msg.get("message_id")
-    if not data.startswith("m:"):
+    if not (data.startswith("m:") or data.startswith("pub:")):
         _answer(token, cb_id)
         return {"ok": True}
     if s.telegram_allowlist and tg_id not in s.telegram_allowlist:
@@ -91,6 +92,41 @@ def _handle_callback(s, cb: dict):
         user = db.query(User).filter(User.telegram_user_id == tg_id).first()
         if not user:
             _answer(token, cb_id, "Önce Telegram'ı bağla: " + s.public_base_url + "/login")
+            return {"ok": True}
+        if data.startswith("pub:"):
+            parts = data.split(":")
+            if len(parts) != 3:
+                _answer(token, cb_id)
+                return {"ok": True}
+            action, site_id = parts[1], parts[2]
+            site = db.get(Site, site_id)
+            if not site or site.user_id != user.id:
+                _answer(token, cb_id, "Site bulunamadı")
+                return {"ok": True}
+            if site.status != "draft":
+                _answer(token, cb_id, "Bu taslak zaten işlendi (" + site.status + ")")
+                return {"ok": True}
+            if action == "no":
+                site.status = "discarded"
+                db.commit()
+                _edit(token, chat_id, message_id, "Vazgeçildi: " + site.title)
+                _answer(token, cb_id)
+                return {"ok": True}
+            if action == "go":
+                res = publish(site.html, site.title)
+                if "error" in res:
+                    _answer(token, cb_id, "Yayın hatası: " + res["error"][:150])
+                    return {"ok": True}
+                site.status = "published"
+                site.script_name = res["script_name"]
+                site.token = res["token"]
+                site.url = res["url"]
+                db.commit()
+                _edit(token, chat_id, message_id,
+                      "Yayında: " + site.title + "\nÖzel link (sadece sende, paylaşma):\n" + res["url"])
+                _answer(token, cb_id, "Yayınlandı")
+                return {"ok": True}
+            _answer(token, cb_id)
             return {"ok": True}
         if data == "m:back":
             _edit(token, chat_id, message_id, _menu_text(user, s), _provider_keyboard(user))
@@ -181,6 +217,15 @@ async def webhook(request: Request):
             return {"ok": True}
         reply = root.run(db, user, text)
         _send(s.telegram_bot_token, chat_id, reply)
+        drafts = db.query(Site).filter(Site.user_id == user.id, Site.status == "draft",
+                                       Site.notified == False).all()  # noqa: E712
+        for d in drafts:
+            d.notified = True
+            db.commit()
+            _send(s.telegram_bot_token, chat_id,
+                  "Site hazır: " + d.title + "\nYayınlarsan sadece sana özel, gizli bir link veririm.",
+                  [[{"text": "Yayınla", "callback_data": "pub:go:" + d.id},
+                    {"text": "Vazgeç", "callback_data": "pub:no:" + d.id}]])
         return {"ok": True}
     finally:
         db.close()
