@@ -65,6 +65,23 @@ PROVIDERS = {
         # A relay turn runs the phone agent end to end, slower than a direct API.
         "timeout": 150,
     },
+    "ninerouter": {
+        "label": "9Router (AI Ultra)",
+        # Mustafa's own AI Ultra subscription behind his 9Router endpoint.
+        # Tailscale host (https); env override keeps the URL out of redeploys.
+        "base_url": "https://oracle-ubuntu.tailcadd37.ts.net:8443/v1",
+        "base_url_env": "NINEROUTER_BASE_URL",
+        "key_env": ("NINEROUTER_API_KEY",),
+        # Model list as provided by Mustafa (2026-11-20).
+        "models": (
+            "ag/gemini-4-hydrogen",
+            "ag/gemini-4-argon",
+            "ag/gemini-4-carbon",
+            "ag/claude-opus-4-6-thinking",
+            "ag/claude-sonnet-4-6",
+            "ag/gemini-3.8-flash",
+        ),
+    },
 }
 
 
