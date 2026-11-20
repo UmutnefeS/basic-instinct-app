@@ -1,5 +1,6 @@
 """Agent tools. Secrets never returned to the model — only labels/handles."""
 import json
+import secrets
 import httpx
 from urllib.parse import quote
 from sqlalchemy.orm import Session
@@ -17,13 +18,16 @@ def generate_image(db: Session, user_id: str, prompt: str = "") -> dict:
     prompt = (prompt or "").strip()
     if not prompt:
         return {"error": "prompt required"}
-    url = "https://image.pollinations.ai/prompt/" + quote(prompt) + "?width=1024&height=1024&nologo=true"
+    url = ('https://image.pollinations.ai/prompt/' + quote(prompt, safe='') +
+           '?width=1024&height=1024&model=flux&seed=' + str(secrets.randbelow(100000000)) + '&nologo=true')
     try:
         with httpx.Client(timeout=90, follow_redirects=True) as client:
             r = client.get(url)
     except Exception as e:
         return {"error": "image generation failed: " + str(e)}
     ctype = r.headers.get("content-type", "")
+    if r.status_code in (402, 429):
+        return {'error': 'free image rate limit', 'user_message': 'Ücretsiz görsel hizmetinin kısa süreli limiti dolu. En az 45 saniye sonra tekrar deneyebilirsin. Görsel oluşturulmadı.'}
     if r.status_code != 200 or not ctype.startswith("image/") or len(r.content) < 5000:
         return {"error": "image service failed (HTTP " + str(r.status_code) + ")"}
     PENDING_IMAGES.setdefault(user_id, []).append((r.content, ctype.split(";")[0]))

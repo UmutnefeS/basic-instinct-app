@@ -124,10 +124,36 @@ def _is_image_request(text: str) -> bool:
     return bool(image and create and len(text) <= 1500)
 
 
+def _english_image_prompt(db, user, text):
+    s = get_settings()
+    pid, base, key, model = selection(user, s)
+    for cp, cb, ck, cm in _candidates(db, pid, base, key, model):
+        if not ck:
+            continue
+        body = {'model': cm, 'messages': [
+            {'role': 'system', 'content': 'Translate the image request into a concise English image prompt. Return ONLY the English prompt. Do not generate an image, use tools, add links or base64. Preserve the requested subject.'},
+            {'role': 'user', 'content': text}], 'max_tokens': 160}
+        body.update((PROVIDERS.get(cp) or {}).get('extra_body') or {})
+        try:
+            with httpx.Client(timeout=45) as client:
+                response = client.post(cb.rstrip('/') + '/chat/completions',
+                    headers={'Authorization': 'Bearer ' + ck}, json=body)
+                response.raise_for_status()
+                prompt = response.json()['choices'][0]['message']['content'].strip()
+            if 3 <= len(prompt) <= 1000 and 'data:' not in prompt and 'http' not in prompt:
+                return prompt
+        except Exception:
+            continue
+    return ''
+
+
 def run(db: Session, user: User, user_message: str) -> str:
     if _is_image_request(user_message):
-        result = generate_image(db, user.id, user_message)
-        return ('Görsel hazır.' if result.get('ok') else
+        prompt = _english_image_prompt(db, user, user_message)
+        if not prompt:
+            return 'Görsel isteği hazırlanamadı. Görsel oluşturulmadı.'
+        result = generate_image(db, user.id, prompt)
+        return ('Görsel hazır.' if result.get('ok') else result.get('user_message') or
                 'Ücretsiz görsel hizmeti şu an yanıt vermedi. Görsel oluşturulamadı.')
     s = get_settings()
     pid, base_url, api_key, model = selection(user, s)
