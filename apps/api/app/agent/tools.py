@@ -72,6 +72,16 @@ def mail_inbox(db: Session, user_id: str) -> dict:
     return {"messages": [{"id": m.id, "sender": m.sender, "subject": m.subject, "snippet": m.body[:200]} for m in msgs]}
 
 
+def web_search(db: Session, user_id: str, query: str = "", limit: int = 4) -> dict:
+    from . import web_free
+    return web_free.search(query, limit)
+
+
+def web_extract(db: Session, user_id: str, urls=None, url: str = "") -> dict:
+    from . import web_free
+    return web_free.extract(urls or url)
+
+
 def prepare_site(db: Session, user_id: str, title: str = "", html: str = "") -> dict:
     if not html or "<" not in html:
         return {"error": "html bos; tek dosyalik tam HTML uret (inline CSS/JS)"}
@@ -91,6 +101,8 @@ TOOL_SPECS = [
     {"type": "function", "function": {"name": "remember_preference", "description": "Store a user preference key/value.", "parameters": {"type": "object", "properties": {"key": {"type": "string"}, "value": {"type": "string"}}, "required": ["key", "value"]}}},
     {"type": "function", "function": {"name": "mail_inbox", "description": "List recent inbound agent mail.", "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {"name": "prepare_site", "description": "Save a single-file HTML site draft. Publishing happens ONLY via the user's Telegram confirm button, never by you.", "parameters": {"type": "object", "properties": {"title": {"type": "string"}, "html": {"type": "string"}}, "required": ["title", "html"]}}},
+    {"type": "function", "function": {"name": "web_search", "description": "Search the public web (free, anonymous). ALWAYS use for changing facts like weather, exchange rates or news; include the place and date in the query. No account or key needed; returns an error instead of any paid fallback.", "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["query"]}}},
+    {"type": "function", "function": {"name": "web_extract", "description": "Read a public web page the user asked about (free, anonymous). Pass the URL(s). Only public http/https links without credentials.", "parameters": {"type": "object", "properties": {"urls": {"type": "array", "items": {"type": "string"}}, "url": {"type": "string"}}}}},
     {"type": "function", "function": {"name": "generate_image", "description": "Generate an image from a text prompt. The image is sent to the user as a Telegram photo automatically; answer with plain text only.", "parameters": {"type": "object", "properties": {"prompt": {"type": "string"}}, "required": ["prompt"]}}},
 ]
 
@@ -103,5 +115,7 @@ DISPATCH = {
     "remember_preference": remember_preference,
     "mail_inbox": mail_inbox,
     "prepare_site": prepare_site,
+    "web_search": web_search,
+    "web_extract": web_extract,
     "generate_image": generate_image,
 }
