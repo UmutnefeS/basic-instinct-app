@@ -9,6 +9,7 @@ from ..config import get_settings
 from ..models import User, Session as Sess, Site
 from ..agent import root
 from ..agent import tools as agent_tools
+from . import bot_group
 from ..providers import PROVIDERS, provider_key, describe_current, current_pair
 
 router = APIRouter(prefix="/telegram", tags=["telegram"])
@@ -263,8 +264,25 @@ async def webhook(request: Request, background_tasks: BackgroundTasks):
     message = update.get("message") or update.get("edited_message")
     if not message:
         return {"ok": True}
+    if (message.get("from") or {}).get("is_bot"):
+        # Bot-sourced text never reaches the root agent. Narrow, tool-less path only.
+        if update.get("message"):
+            background_tasks.add_task(_handle_bot_message, s, message)
+        return {"ok": True}
     background_tasks.add_task(_handle_message, s, message)
     return {"ok": True}
+
+
+def _handle_bot_message(s, message: dict):
+    def send(chat_id, text, reply_to):
+        payload = {"chat_id": chat_id, "text": text[:600]}
+        if reply_to:
+            payload["reply_to_message_id"] = reply_to
+        _api(s.telegram_bot_token, "sendMessage", payload)
+    try:
+        bot_group.handle_bot_message(message, send)
+    except Exception as e:
+        print("[botgroup] error %s" % type(e).__name__, flush=True)
 
 
 def _handle_message(s, message: dict):
