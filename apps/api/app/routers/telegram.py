@@ -294,6 +294,12 @@ def _handle_message(s, message: dict):
     if s.telegram_allowlist and tg_id not in s.telegram_allowlist:
         return {"ok": True}  # drop silently
 
+    # In groups, answer only when explicitly tagged (@bot or /cmd@bot). Private chats unchanged.
+    if (message.get("chat") or {}).get("type") in ("group", "supergroup"):
+        handle = (s.telegram_bot_username or "Instinctbasic_bot").lstrip("@").lower()
+        if re.search(r"@" + re.escape(handle) + r"\b", text, re.I) is None:
+            return {"ok": True}
+
     db: Session = SessionLocal()
     try:
         user = db.query(User).filter(User.telegram_user_id == tg_id).first()
