@@ -164,7 +164,8 @@ def run(db: Session, user: User, user_message: str) -> str:
             return (PROVIDERS[pid]["label"] + " is selected but its API key is not configured. "
                     "Pick another provider with /model.")
         return "Model is not configured. Set OPENAI_API_KEY."
-    system = _load_root_prompt() + "\n\n" + _context(db, user)
+    from ..routers.bot_policy import istanbul_now
+    system = _load_root_prompt() + "\n\n" + _context(db, user) + "\nCurrent Istanbul date and time: " + istanbul_now().isoformat()
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": user_message},

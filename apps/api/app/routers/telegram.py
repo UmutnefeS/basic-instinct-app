@@ -9,7 +9,7 @@ from ..config import get_settings
 from ..models import User, Session as Sess, Site
 from ..agent import root
 from ..agent import tools as agent_tools
-from . import bot_group
+from . import bot_group, bot_policy
 from ..providers import PROVIDERS, provider_key, describe_current, current_pair
 
 router = APIRouter(prefix="/telegram", tags=["telegram"])
@@ -27,8 +27,10 @@ def _api(token: str, method: str, payload: dict):
         return None
 
 
-def _send(token: str, chat_id, text: str, keyboard=None):
+def _send(token: str, chat_id, text: str, keyboard=None, reply_to=None):
     payload = {"chat_id": chat_id, "text": text[:4000]}
+    if reply_to:
+        payload["reply_to_message_id"] = reply_to
     if keyboard:
         payload["reply_markup"] = {"inline_keyboard": keyboard}
     return _api(token, "sendMessage", payload)
@@ -81,12 +83,12 @@ def _strip_data_images(text: str):
     return text, photos
 
 
-def _send_agent_reply(token: str, chat_id, text: str, user_id: str):
+def _send_agent_reply(token: str, chat_id, text: str, user_id: str, reply_to=None):
     photos = agent_tools.PENDING_IMAGES.pop(user_id, [])
     cleaned, embedded = _strip_data_images(text or "")
     photos = embedded + photos
     if cleaned.strip():
-        receipt = _send(token, chat_id, cleaned.strip()) or {}
+        receipt = _send(token, chat_id, cleaned.strip(), reply_to=reply_to) or {}
         print('[telegram] sendMessage ok=%s message_id=%s' %
               (receipt.get('ok'), (receipt.get('result') or {}).get('message_id')), flush=True)
     for content, ctype in photos[:3]:
@@ -111,8 +113,8 @@ def _provider_keyboard(user) -> list:
         label = p["label"]
         if pid == cur_p:
             label = label + " ✓"
-        if not provider_key(pid):
-            label += " (key yok)"
+        if not provider_key(pid) or not p.get("selectable", True):
+            label += " (kapalı)"
         rows.append([{"text": label, "callback_data": "m:p:" + pid}])
     return rows
 
@@ -149,6 +151,18 @@ def _handle_callback(s, cb: dict):
     if s.telegram_allowlist and tg_id not in s.telegram_allowlist:
         _answer(token, cb_id)
         return {"ok": True}
+    if bot_policy.in_test(message):
+        if not bot_policy.first_is_self(message):
+            return {"ok": True}
+        def relay_send(cid, content, reply_to):
+            return _send(s.telegram_bot_token, cid, content, reply_to=reply_to)
+        if bot_policy.handle_owner_relay(message, relay_send):
+            return {"ok": True}
+        clock = bot_policy.clock_answer(text)
+        if clock:
+            _send(s.telegram_bot_token, chat_id, clock, reply_to=message.get("message_id"))
+            return {"ok": True}
+
     db: Session = SessionLocal()
     try:
         user = db.query(User).filter(User.telegram_user_id == tg_id).first()
@@ -195,6 +209,9 @@ def _handle_callback(s, cb: dict):
             if not p:
                 _answer(token, cb_id, "Bilinmeyen sağlayıcı")
                 return {"ok": True}
+            if not p.get("selectable", True):
+                _answer(token, cb_id, "Ücretsiz kullanım doğrulanmadığı için seçime kapalı.")
+                return {"ok": True}
             if not provider_key(pid):
                 _answer(token, cb_id, p["label"] + " için API key tanımlı değil; henüz seçilemez.")
                 return {"ok": True}
@@ -209,6 +226,9 @@ def _handle_callback(s, cb: dict):
                 model = p["models"][int(parts[3])]
             if not p or not model:
                 _answer(token, cb_id, "Bilinmeyen model")
+                return {"ok": True}
+            if not p.get("selectable", True):
+                _answer(token, cb_id, "Ücretsiz kullanım doğrulanmadığı için seçime kapalı.")
                 return {"ok": True}
             if not provider_key(pid):
                 _answer(token, cb_id, p["label"] + " için API key tanımlı değil.")
@@ -244,7 +264,7 @@ def _update_seen(update: dict) -> bool:
         return True
     _SEEN_UPDATE_IDS[uid] = None
     if len(_SEEN_UPDATE_IDS) > 2000:
-        _SEEN_UPDATE_IDS.popitem(last=False)
+        _SEEN_UPDATE_IDS.pop(next(iter(_SEEN_UPDATE_IDS)))
     return False
 
 
@@ -261,7 +281,8 @@ async def webhook(request: Request, background_tasks: BackgroundTasks):
     cb = update.get("callback_query")
     if cb:
         return _handle_callback(s, cb)
-    message = update.get("message") or update.get("edited_message")
+    message = update.get("message")
+    # Edited messages never initiate a send or a new owner relay.
     if not message:
         return {"ok": True}
     if (message.get("from") or {}).get("is_bot"):
@@ -278,7 +299,7 @@ def _handle_bot_message(s, message: dict):
         payload = {"chat_id": chat_id, "text": text[:600]}
         if reply_to:
             payload["reply_to_message_id"] = reply_to
-        _api(s.telegram_bot_token, "sendMessage", payload)
+        return _api(s.telegram_bot_token, "sendMessage", payload)
     try:
         bot_group.handle_bot_message(message, send)
     except Exception as e:
@@ -297,7 +318,20 @@ def _handle_message(s, message: dict):
     # In groups, answer only when explicitly tagged (@bot or /cmd@bot). Private chats unchanged.
     if (message.get("chat") or {}).get("type") in ("group", "supergroup"):
         handle = (s.telegram_bot_username or "Instinctbasic_bot").lstrip("@").lower()
-        if re.search(r"@" + re.escape(handle) + r"\b", text, re.I) is None:
+        addressed = bot_policy.first_is_self(message) if bot_policy.in_test(message) else re.search(r"@" + re.escape(handle) + r"\b", text, re.I) is not None
+        if not addressed:
+            return {"ok": True}
+
+    if bot_policy.in_test(message):
+        if not bot_policy.first_is_self(message):
+            return {"ok": True}
+        def relay_send(cid, content, reply_to):
+            return _send(s.telegram_bot_token, cid, content, reply_to=reply_to)
+        if bot_policy.handle_owner_relay(message, relay_send):
+            return {"ok": True}
+        clock = bot_policy.clock_answer(text)
+        if clock:
+            _send(s.telegram_bot_token, chat_id, clock, reply_to=message.get("message_id"))
             return {"ok": True}
 
     db: Session = SessionLocal()
@@ -324,7 +358,9 @@ def _handle_message(s, message: dict):
             _send(s.telegram_bot_token, chat_id, _menu_text(user, s), _provider_keyboard(user))
             return {"ok": True}
         reply = root.run(db, user, text)
-        _send_agent_reply(s.telegram_bot_token, chat_id, reply, user.id)
+        if bot_policy.in_test(message):
+            reply = reply.replace("@", "")
+        _send_agent_reply(s.telegram_bot_token, chat_id, reply, user.id, reply_to=message.get("message_id"))
         drafts = db.query(Site).filter(Site.user_id == user.id, Site.status == "draft",
                                        Site.notified == False).all()  # noqa: E712
         for d in drafts:

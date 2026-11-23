@@ -85,6 +85,24 @@ PROVIDERS = {
             "ag/gemini-3.8-flash",
         ),
     },
+    "milionseek": {
+        "label": "Milionseek",
+        "base_url": "https://100milionseek.top/v1",
+        "key_env": ("MILIONSEEK_API_KEY",),
+        "models": ("deepseek-v4.1-flash-free", "jev-1.13-free"),
+    },
+    "deepai": {
+        "label": "DeepAI / GLM (free status unverified)",
+        "base_url": "http://212.16.87.144:10087/v1",
+        "base_url_env": "DEEPAI_BASE_URL",
+        "key_env": ("DEEPAI_API_KEY", "GLM_API_KEY"),
+        "models": ("glm-5.3-flash", "deepseek-v4.1-flash", "mimo-2.6-flash", "qwen-3.8-flash", "minimax-m3.1-flash", "muse-ember", "solar-mini-4", "gpt-6-luna", "mimo-2.6-pro", "glyph-cluster", "deepai-cyber", "rc-deepseek", "rc-glm", "rc-qwen", "rc-gptoss"),
+        "selectable": False,
+        "note": "No verified free pricing. Added to inventory, model calls disabled.",
+    },
+
+    "selora": {'label': 'Selora (free status unverified)', 'base_url': 'https://api.selora.lol/v1', 'base_url_env': 'SELORA_BASE_URL', 'key_env': ('SELORA_API_KEY',), 'models': ('claude-fable-5', 'claude-fable-5-1', 'claude-haiku-4-5', 'claude-haiku-4-5-20251001', 'claude-haiku-5-5', 'claude-opus-4-6', 'claude-opus-4-7', 'claude-opus-4-8', 'claude-opus-5', 'claude-opus-5-5', 'claude-sonnet-5', 'claude-sonnet-5-5', 'deepseek-v4-pro', 'deepseek-v4.1-flash-1017', 'glm-5.3', 'glm-5.3-flash', 'gpt-5-6-luna', 'gpt-5-6-sol', 'gpt-6-astra', 'gpt-6-luna', 'gpt-6-sol', 'gpt-6.1-sol', 'hy4', 'kimi-k3', 'kimi-k3.1-pro'), 'selectable': False, 'note': 'No verified free pricing. Added to inventory, model calls disabled.'},
+
 }
 
 
@@ -121,7 +139,7 @@ def selection(user, settings):
     pid = (getattr(user, "model_provider", "") or "").strip()
     model = (getattr(user, "model_name", "") or "").strip()
     p = PROVIDERS.get(pid)
-    if p and model in p["models"]:
+    if p and p.get("selectable", True) and model in p["models"]:
         return pid, provider_base_url(pid), provider_key(pid), model
     return "", settings.openai_base_url, settings.openai_api_key, settings.openai_model
 
@@ -131,7 +149,7 @@ def current_pair(user, settings):
     pid = (getattr(user, "model_provider", "") or "").strip()
     model = (getattr(user, "model_name", "") or "").strip()
     p = PROVIDERS.get(pid)
-    if p and model in p["models"]:
+    if p and p.get("selectable", True) and model in p["models"]:
         return model, p["label"]
     label = "Custom"
     base = (settings.openai_base_url or "").rstrip("/")
