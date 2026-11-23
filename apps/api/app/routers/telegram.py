@@ -151,18 +151,6 @@ def _handle_callback(s, cb: dict):
     if s.telegram_allowlist and tg_id not in s.telegram_allowlist:
         _answer(token, cb_id)
         return {"ok": True}
-    if bot_policy.in_test(message):
-        if not bot_policy.first_is_self(message):
-            return {"ok": True}
-        def relay_send(cid, content, reply_to):
-            return _send(s.telegram_bot_token, cid, content, reply_to=reply_to)
-        if bot_policy.handle_owner_relay(message, relay_send):
-            return {"ok": True}
-        clock = bot_policy.clock_answer(text)
-        if clock:
-            _send(s.telegram_bot_token, chat_id, clock, reply_to=message.get("message_id"))
-            return {"ok": True}
-
     db: Session = SessionLocal()
     try:
         user = db.query(User).filter(User.telegram_user_id == tg_id).first()
