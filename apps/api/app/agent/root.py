@@ -9,12 +9,7 @@ from ..models import User, Connector, VaultItem, Memory, ServiceSetting
 from ..providers import PROVIDERS, selection, provider_key, provider_base_url
 from .tools import TOOL_SPECS, DISPATCH, generate_image
 
-# When the selected provider is the Nous phone relay and it cannot be reached
-# (tunnel down / phone off), the turn automatically falls through this chain,
-# first entry with a configured key wins. Nous stays the primary; the fallback
-# only answers while Nous is unreachable.
-FALLBACK_ORDER = ("ninerouter", "gemini", "groq", "openrouter")
-
+# Fallback order is enforced centrally in free_fallback.py.
 
 class _ProviderDown(Exception):
     """The provider endpoint itself failed (connection, timeout, HTTP/API error)."""
@@ -55,33 +50,27 @@ def _relay_base_url_override(db: Session) -> str:
 
 
 def _candidates(db: Session, pid: str, base_url: str, api_key: str, model: str):
-    """Provider attempts in order: the user's selection, then (Nous only) the
-    free fallback chain so a tunnel outage never leaves the bot silent."""
-    if pid == "nous":
-        override = _relay_base_url_override(db)
-        if override:
-            base_url = override
-    cands = [(pid, base_url, api_key, model)]
-    if pid == "nous":
-        for fp in FALLBACK_ORDER:
-            key = provider_key(fp)
-            if not key:
-                continue
-            p = PROVIDERS[fp]
-            cands.append((fp, provider_base_url(fp), key, p.get("fallback_model") or p["models"][0]))
-    return cands
+    """Primary selection, then Nous :free, then verified free direct models."""
+    from ..free_fallback import candidates
+    override = _relay_base_url_override(db)
+    if pid == "nous" and override:
+        base_url = override
+    return candidates((pid,base_url,api_key,model),nous_base=override or None)
+
 
 
 def _chat_loop(db: Session, user: User, base_messages: list,
                pid: str, base_url: str, api_key: str, model: str) -> str:
     """One provider attempt: chat.completions with the tool loop (max 8).
     Raises _ProviderDown when the endpoint itself fails."""
-    headers = {"Authorization": "Bearer " + api_key, "Content-Type": "application/json"}
+    headers = {"Authorization": "Bearer " + api_key, "Content-Type": "application/json", "User-Agent": "HermesRelay/1.0"}
     url = base_url.rstrip("/") + "/chat/completions"
     p = PROVIDERS.get(pid) or {}
     extra_body = dict(p.get("extra_body") or {})
-    timeout = p.get("timeout", 90)
-    messages = base_messages
+    timeout = 80 if pid == "nous" else 45
+    import copy
+    messages = copy.deepcopy(base_messages)
+    tools_used = False
     with httpx.Client(timeout=timeout) as client:
         for _ in range(8):
             payload = {"model": model, "messages": messages, "tools": TOOL_SPECS, "tool_choice": "auto"}
@@ -90,16 +79,28 @@ def _chat_loop(db: Session, user: User, base_messages: list,
                 r = client.post(url, headers=headers, json=payload)
                 data = r.json()
             except Exception as e:
-                raise _ProviderDown("Model request failed: " + str(e))
+                if tools_used:
+                    return "Model bağlantısı bir işlemden sonra kesildi; işlemi tekrarlamamak için başka modele geçmedim."
+                raise _ProviderDown("network_" + type(e).__name__)
             if r.status_code >= 400:
-                raise _ProviderDown("Model request failed: HTTP " + str(r.status_code))
+                if tools_used:return "Model bir işlemden sonra hata verdi; olası tekrarı önlemek için yedek model çalıştırılmadı."
+                raise _ProviderDown("http_" + str(r.status_code))
             if "error" in data:
-                raise _ProviderDown("Model error: " + str(data["error"].get("message", data["error"])))
-            choice = data.get("choices", [{}])[0]
-            msg = choice.get("message", {})
+                if tools_used:return "Model bir işlemden sonra hata verdi; olası tekrarı önlemek için yedek model çalıştırılmadı."
+                raise _ProviderDown("api_error")
+            choices=data.get("choices") if isinstance(data,dict) else None
+            if not isinstance(choices,list) or not choices or not isinstance(choices[0],dict):
+                if tools_used:return "İşlem sonrası geçerli model yanıtı alınamadı; işlemi tekrarlamadım."
+                raise _ProviderDown("invalid_response")
+            choice = choices[0]
+            msg = choice.get("message") or {}
             tool_calls = msg.get("tool_calls")
             if not tool_calls:
-                return msg.get("content") or "(no response)"
+                content=(msg.get("content") or "").strip()
+                if not content or choice.get("finish_reason") in {"length","content_filter"}:
+                    if tools_used:return "İşlemden sonra tamamlanmış yanıt alınamadı; işlemi tekrar etmedim."
+                    raise _ProviderDown("empty_or_truncated")
+                return content
             messages.append(msg)
             for tc in tool_calls:
                 fn = tc.get("function", {})
@@ -109,6 +110,7 @@ def _chat_loop(db: Session, user: User, base_messages: list,
                 except json.JSONDecodeError:
                     args = {}
                 handler = DISPATCH.get(name)
+                tools_used = True
                 result = handler(db, user.id, **args) if handler else {"error": "unknown tool " + name}
                 messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps(result)})
     return "I reached my tool-step limit for this request. Please try a simpler ask."
@@ -139,7 +141,7 @@ def _english_image_prompt(db, user, text):
         try:
             with httpx.Client(timeout=45) as client:
                 response = client.post(cb.rstrip('/') + '/chat/completions',
-                    headers={'Authorization': 'Bearer ' + ck}, json=body)
+                    headers={'Authorization': 'Bearer ' + ck, 'User-Agent': 'HermesRelay/1.0'}, json=body)
                 response.raise_for_status()
                 prompt = response.json()['choices'][0]['message']['content'].strip()
             if 3 <= len(prompt) <= 1000 and 'data:' not in prompt and 'http' not in prompt:
@@ -175,17 +177,11 @@ def run(db: Session, user: User, user_message: str) -> str:
         try:
             text = _chat_loop(db, user, messages, cpid, cbase, ckey, cmodel)
         except _ProviderDown as e:
-            print("[root] provider %s down: %s" % (cpid or "default", e))
+            print("[fallback] failed provider=%s model=%s reason=%s; trying next verified-free candidate" % (cpid or "default",cmodel,e),flush=True)
             failures.append((cpid, str(e)))
             continue
         print('[root] completed provider=%s model=%s fallback=%s' % (cpid or 'default', cmodel, i > 0), flush=True)
         if i > 0:
-            text = ("Nous (telefon) şu an yanıt vermiyor; bu yanıt otomatik olarak " +
-                    PROVIDERS[cpid]["label"] +
-                    " üzerinden geldi. Ayar değiştirmene gerek yok, tünel açılınca yine Nous kullanılır.\n\n" + text)
+            text = ("Birincil model yanıt veremedi; bu yanıt ücretsiz yedek " + PROVIDERS[cpid]["label"] + " üzerinden geldi.\n\n" + text)
         return text
-    if pid == "nous":
-        return ("Nous (telefon üzerinden) şu an yanıt vermiyor ve yedek sağlayıcılar da ulaşılamadı. "
-                "Telefon kapalı ya da tünel düşmüş olabilir. /model ile Groq, Gemini veya OpenRouter'a "
-                "geçebilirsin.")
-    return failures[0][1] if failures else "Model request failed."
+    return "Birincil model ve doğrulanmış ücretsiz yedekler yanıt veremedi. Daha sonra yeniden deneyebilirsin."

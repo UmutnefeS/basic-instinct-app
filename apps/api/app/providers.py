@@ -58,10 +58,10 @@ PROVIDERS = {
         # Free models per portal.nousresearch.com/models (fetched 2026-11-20).
         "models": (
             "qwen/qwen4-max:free",
-            "meituan/longcat-2.5:free",
-            "stepfun/step-3.7-flash:free",
-            "tencent/hy4-flash:free",
             "upstage/solar-mini4:free",
+            "tencent/hy4-flash:free",
+            "stepfun/step-3.7-flash:free",
+            "meituan/longcat-2.5:free",
         ),
         "extra_body": {"provider": "nous"},
         "note": "Telefon açık ve tünel aktif olmalı; yanıtlar telefondaki Hermes üzerinden gelir.",
