@@ -57,7 +57,6 @@ PROVIDERS = {
         "key_env": ("NOUS_RELAY_API_KEY",),
         # Free models per portal.nousresearch.com/models (fetched 2026-11-20).
         "models": (
-            "qwen/qwen4-max:free",
             "upstage/solar-mini4:free",
             "tencent/hy4-flash:free",
             "stepfun/step-3.7-flash:free",
@@ -139,6 +138,8 @@ def selection(user, settings):
     pid = (getattr(user, "model_provider", "") or "").strip()
     model = (getattr(user, "model_name", "") or "").strip()
     p = PROVIDERS.get(pid)
+    if pid == "nous" and model == "qwen/qwen4-max:free":
+        return pid, provider_base_url(pid), provider_key(pid), model
     if p and p.get("selectable", True) and model in p["models"]:
         return pid, provider_base_url(pid), provider_key(pid), model
     return "", settings.openai_base_url, settings.openai_api_key, settings.openai_model
@@ -163,3 +164,17 @@ def current_pair(user, settings):
 def describe_current(user, settings) -> str:
     model, label = current_pair(user, settings)
     return model + " via " + label
+
+
+def visible_models(pid):
+    """Only verified free entries are offered. Existing DB selections are untouched."""
+    p = PROVIDERS.get(pid) or {}
+    if pid == 'nous':
+        return tuple(m for m in p.get('models', ()) if m.endswith(':free'))
+    if pid == 'milionseek':
+        return tuple(m for m in p.get('models', ()) if m.endswith('-free'))
+    if pid == 'openrouter':
+        from .free_fallback import openrouter_free_models
+        verified = set(openrouter_free_models())
+        return tuple(m for m in p.get('models', ()) if m in verified)
+    return ()

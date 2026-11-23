@@ -1,5 +1,6 @@
 """Telegram webhook: allowlist, /start binding, /model picker, root agent reply."""
 import base64
+import hashlib
 import re
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Request, HTTPException
@@ -10,7 +11,7 @@ from ..models import User, Session as Sess, Site
 from ..agent import root
 from ..agent import tools as agent_tools
 from . import bot_group, bot_policy
-from ..providers import PROVIDERS, provider_key, describe_current, current_pair
+from ..providers import PROVIDERS, provider_key, describe_current, current_pair, visible_models
 
 router = APIRouter(prefix="/telegram", tags=["telegram"])
 API = "https://api.telegram.org"
@@ -110,6 +111,8 @@ def _provider_keyboard(user) -> list:
     cur_p = (user.model_provider or "") if user else ""
     rows = []
     for pid, p in PROVIDERS.items():
+        if not provider_key(pid) or not visible_models(pid):
+            continue
         label = p["label"]
         if pid == cur_p:
             label = label + " ✓"
@@ -121,16 +124,18 @@ def _provider_keyboard(user) -> list:
 
 def _model_keyboard(pid: str) -> list:
     # Index-based callback data: model ids can exceed Telegram's 64-byte limit.
-    rows = [[{"text": m, "callback_data": "m:s:" + pid + ":" + str(i)}]
-            for i, m in enumerate(PROVIDERS[pid]["models"])]
+    rows = [[{"text": m, "callback_data": "m:s:" + pid + ":h" + hashlib.sha256(m.encode()).hexdigest()[:12]}]
+            for i, m in enumerate(PROVIDERS[pid]["models"]) if m in visible_models(pid)]
     rows.append([{"text": "« Geri", "callback_data": "m:back"}])
     return rows
 
 
 def _menu_text(user, s) -> str:
     model, label = current_pair(user, s)
+    if user and user.model_provider == "nous" and user.model_name == "qwen/qwen4-max:free":
+        return "Önceki Nous seçiminin ücretsiz dönemi bitti. Yeni bir ücretsiz model seç:"
     text = "Current model: " + model + "\nProvider: " + label + "\n\nSağlayıcı seç:"
-    notes = [p["label"] + ": " + p["note"] for p in PROVIDERS.values() if p.get("note")]
+    notes = [p["label"] + ": " + p["note"] for pid, p in PROVIDERS.items() if p.get("note") and visible_models(pid)]
     if notes:
         text += "\n\n" + "\n".join("• " + n for n in notes)
     return text
@@ -197,7 +202,7 @@ def _handle_callback(s, cb: dict):
             if not p:
                 _answer(token, cb_id, "Bilinmeyen sağlayıcı")
                 return {"ok": True}
-            if not p.get("selectable", True):
+            if not p.get("selectable", True) or not visible_models(pid):
                 _answer(token, cb_id, "Ücretsiz kullanım doğrulanmadığı için seçime kapalı.")
                 return {"ok": True}
             if not provider_key(pid):
@@ -210,12 +215,12 @@ def _handle_callback(s, cb: dict):
             pid = parts[2]
             p = PROVIDERS.get(pid)
             model = ""
-            if p and parts[3].isdigit() and int(parts[3]) < len(p["models"]):
-                model = p["models"][int(parts[3])]
-            if not p or not model:
+            if p and parts[3].startswith("h"):
+                model = next((m for m in visible_models(pid) if "h" + hashlib.sha256(m.encode()).hexdigest()[:12] == parts[3]), "")
+            if not p or not model or model not in visible_models(pid):
                 _answer(token, cb_id, "Bilinmeyen model")
                 return {"ok": True}
-            if not p.get("selectable", True):
+            if not p.get("selectable", True) or not visible_models(pid):
                 _answer(token, cb_id, "Ücretsiz kullanım doğrulanmadığı için seçime kapalı.")
                 return {"ok": True}
             if not provider_key(pid):

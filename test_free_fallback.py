@@ -13,7 +13,7 @@ class FallbackTests(unittest.TestCase):
     def test_order_and_exclusions(self):
         with patch.object(f,'provider_key',return_value='fake'),patch.object(f,'openrouter_free_models',return_value=('x:free',)):
             out=list(f.candidates(('milionseek','x','fake','deepseek-v4.1-flash-free')))
-        self.assertEqual([x[0] for x in out],['milionseek']+['nous']*5+['openrouter','milionseek'])
+        self.assertEqual([x[0] for x in out],['milionseek']+['nous']*4+['openrouter','milionseek'])
         self.assertTrue(all(x[3].endswith(':free') or x[3].endswith('-free') for x in out))
         self.assertFalse(any(x[0] in ['groq','gemini','ninerouter','deepai','selora'] for x in out))
     def test_catalog_failure_fails_closed(self):
