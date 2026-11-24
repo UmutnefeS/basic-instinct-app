@@ -30,7 +30,18 @@ def _fx(text: str) -> str:
         d = r.json()
     rates = d['rates']
     lines = ['%s/TRY = %.4f TL (piyasa orta kuru, güncelleme: %s)' % (c, 1 / rates[c], d.get('time_last_update_utc', '?')) for c in wanted if c in rates]
-    return 'KUR (open.er-api.com):\n' + '\n'.join(lines) if lines else ''
+    out = 'KUR (open.er-api.com):\n' + '\n'.join(lines) if lines else ''
+    try:  # second keyless source for cross-check (daily rate)
+        with httpx.Client(timeout=15, trust_env=False, follow_redirects=True) as c:
+            r2 = c.get('https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/try.json')
+            r2.raise_for_status()
+            j = r2.json()
+        l2 = ['%s/TRY = %.4f TL' % (c2, 1 / j['try'][c2.lower()]) for c2 in wanted if j['try'].get(c2.lower())]
+        if l2:
+            out += '\n\nİKİNCİ KAYNAK (currency-api, günlük kur, tarih %s):\n' % j.get('date', '?') + '\n'.join(l2)
+    except Exception:
+        pass
+    return out
 
 
 def _news() -> str:
