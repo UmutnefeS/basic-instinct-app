@@ -299,11 +299,45 @@ def _handle_bot_message(s, message: dict):
         print("[botgroup] error %s" % type(e).__name__, flush=True)
 
 
+def _transcribe_voice(s, message: dict):
+    """Telegram voice/audio -> Turkish text via Groq Whisper (free tier, no data retention by default). Text or None."""
+    media = message.get("voice") or message.get("audio") or {}
+    file_id = media.get("file_id")
+    if not file_id or (media.get("file_size") or 0) > 20 * 1024 * 1024 or (media.get("duration") or 0) > 600:
+        return None
+    key = provider_key("groq")
+    if not key or not s.telegram_bot_token:
+        return None
+    try:
+        info = _api(s.telegram_bot_token, "getFile", {"file_id": file_id}) or {}
+        path = (info.get("result") or {}).get("file_path")
+        if not path:
+            return None
+        fname = path.rsplit("/", 1)[-1] or "voice.ogg"
+        if fname.lower().endswith(".oga"):
+            fname = fname[:-4] + ".ogg"  # Groq rejects the .oga extension Telegram uses for voice notes
+        with httpx.Client(timeout=60) as client:
+            audio = client.get(f"{API}/file/bot{s.telegram_bot_token}/{path}")
+            audio.raise_for_status()
+            r = client.post("https://api.groq.com/openai/v1/audio/transcriptions",
+                            headers={"Authorization": "Bearer " + key},
+                            data={"model": "whisper-large-v3-turbo", "language": "tr", "response_format": "json"},
+                            files={"file": (fname, audio.content, media.get("mime_type") or "audio/ogg")})
+            r.raise_for_status()
+            text = (r.json().get("text") or "").strip()
+        print("[voice] transcribed chars=%d" % len(text), flush=True)
+        return text or None
+    except Exception as e:
+        print("[voice] failed %s" % type(e).__name__, flush=True)
+        return None
+
+
 def _handle_message(s, message: dict):
     chat_id = message["chat"]["id"]
     from_user = message.get("from", {})
     tg_id = str(from_user.get("id", ""))
     text = message.get("text", "")
+    voice = bool(not text and (message.get("voice") or message.get("audio")))
 
     if s.telegram_allowlist and tg_id not in s.telegram_allowlist:
         return {"ok": True}  # drop silently
@@ -346,6 +380,14 @@ def _handle_message(s, message: dict):
         if not user:
             _send(s.telegram_bot_token, chat_id, f"I don't know you yet. Log in at {s.public_base_url}/login and link Telegram from Preferences.")
             return {"ok": True}
+        if voice:
+            heard = _transcribe_voice(s, message)
+            if not heard:
+                _send(s.telegram_bot_token, chat_id, "Ses çözülemedi, sesli mesajı yazıya çeviremedim. Lütfen yazarak dene.",
+                      reply_to=message.get("message_id"))
+                return {"ok": True}
+            text = heard
+            _send(s.telegram_bot_token, chat_id, "🎤 Anladığım: " + heard[:500], reply_to=message.get("message_id"))
         cmd = text.strip().split(" ", 1)[0].split("@", 1)[0].lower()
         if cmd == "/model":
             _send(s.telegram_bot_token, chat_id, _menu_text(user, s), _provider_keyboard(user))
