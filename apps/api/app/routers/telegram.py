@@ -332,6 +332,59 @@ def _transcribe_voice(s, message: dict):
         return None
 
 
+def _tts_mp3(text: str):
+    """Reply text -> MP3 bytes via Gemini TTS (free AI Studio key, voice Sulafat) + lameenc. None on any failure."""
+    import io
+    import wave
+    spoken = re.sub(r"https?://\S+", "", text or "")
+    spoken = re.sub(r"[*_`#>]+", "", spoken).strip()
+    key = provider_key("gemini")
+    if not spoken or len(spoken) > 1000 or not key:
+        return None
+    body = {"contents": [{"parts": [{"text": spoken}]}],
+            "generationConfig": {"responseModalities": ["AUDIO"],
+                                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Sulafat"}}}}}
+    try:
+        import lameenc
+        with httpx.Client(timeout=60) as client:
+            data = None
+            for model in ("gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"):
+                r = client.post("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
+                                headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=body)
+                if r.status_code < 300:
+                    data = r.json()
+                    break
+        inline = data["candidates"][0]["content"]["parts"][0]["inlineData"]
+        raw = base64.b64decode(inline["data"])
+        if raw[:4] == b"RIFF":
+            w = wave.open(io.BytesIO(raw), "rb")
+            pcm, rate, ch = w.readframes(w.getnframes()), w.getframerate(), w.getnchannels()
+        else:  # raw 24 kHz 16-bit mono PCM
+            pcm, rate, ch = raw, 24000, 1
+        enc = lameenc.Encoder()
+        enc.set_bit_rate(48)
+        enc.set_in_sample_rate(rate)
+        enc.set_channels(ch)
+        enc.set_quality(2)
+        mp3 = enc.encode(pcm) + enc.flush()
+        print("[tts] ok bytes=%d" % len(mp3), flush=True)
+        return mp3 if len(mp3) > 1000 else None
+    except Exception as e:
+        print("[tts] failed %s" % type(e).__name__, flush=True)
+        return None
+
+
+def _send_voice(token: str, chat_id, mp3: bytes, reply_to=None):
+    try:
+        with httpx.Client(timeout=60) as client:
+            r = client.post(f"{API}/bot{token}/sendVoice", data={"chat_id": str(chat_id), **({"reply_to_message_id": str(reply_to)} if reply_to else {})},
+                            files={"voice": ("cevap.mp3", mp3, "audio/mpeg")})
+            ok = (r.json() or {}).get("ok")
+        print("[tts] sendVoice ok=%s" % ok, flush=True)
+    except Exception as e:
+        print("[tts] sendVoice failed %s" % type(e).__name__, flush=True)
+
+
 def _handle_message(s, message: dict):
     chat_id = message["chat"]["id"]
     from_user = message.get("from", {})
@@ -396,6 +449,10 @@ def _handle_message(s, message: dict):
         if bot_policy.in_test(message):
             reply = reply.replace("@", "")
         _send_agent_reply(s.telegram_bot_token, chat_id, reply, user.id, reply_to=message.get("message_id"))
+        if voice and reply and len(reply) <= 1000:
+            mp3 = _tts_mp3(reply)  # silent fallback: the text reply above is already sent
+            if mp3:
+                _send_voice(s.telegram_bot_token, chat_id, mp3, reply_to=message.get("message_id"))
         drafts = db.query(Site).filter(Site.user_id == user.id, Site.status == "draft",
                                        Site.notified == False).all()  # noqa: E712
         for d in drafts:
