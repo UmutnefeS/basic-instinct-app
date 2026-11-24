@@ -54,7 +54,41 @@ def search(query: str, limit: int = 4):
         results = [{'title': str(x.get('title', ''))[:250], 'url': x.get('url', ''), 'text': str(x.get('description') or x.get('markdown') or '')[:2400]} for x in rows[:5] if isinstance(x, dict)]
         return {'provider': 'Hermes web / Firecrawl anonymous free tier', 'checked_at': _stamp(), 'results': results, 'note': 'Arama alıntıları gecikebilir; canlı fiyat veya hava ölçümü garantisi değildir.'}
     except Exception as e:
+        fb = _bing_rss(query, limit)
+        if fb:
+            return fb
         return {'error': str(e) if isinstance(e, (ValueError, RuntimeError)) else 'Ücretsiz web araması zaman aşımına uğradı veya bağlantı kurulamadı.', 'checked_at': _stamp()}
+
+
+def _bing_rss(query, limit=4):
+    """Keyless backup when the Firecrawl anonymous tier refuses (e.g. HTTP 403 from datacenter IPs)."""
+    try:
+        import xml.etree.ElementTree as ET
+        with httpx.Client(timeout=20, trust_env=False, follow_redirects=True) as c:
+            r = c.get('https://www.bing.com/search', params={'q': query[:300], 'format': 'rss', 'setlang': 'tr'}, headers={'User-Agent': 'Mozilla/5.0'})
+            r.raise_for_status()
+        rows = []
+        for it in ET.fromstring(r.content).iter('item'):
+            rows.append({'title': (it.findtext('title') or '')[:250], 'url': it.findtext('link') or '', 'text': (it.findtext('description') or '')[:600]})
+            if len(rows) >= max(1, min(int(limit), 5)):
+                break
+        if not rows:
+            return None
+        return {'provider': 'Bing RSS (keyless backup)', 'checked_at': _stamp(), 'results': rows, 'note': 'Arama alıntıları gecikebilir; canlı değer garantisi değildir.'}
+    except Exception:
+        return None
+
+
+def _plain_get(url):
+    import re as _re
+    with httpx.Client(timeout=20, trust_env=False, follow_redirects=False) as c:
+        r = c.get(url, headers={'User-Agent': 'Mozilla/5.0'})
+        if r.status_code >= 300:
+            raise RuntimeError('Kaynak sayfa okunamadı (HTTP %s).' % r.status_code)
+        t = r.text
+    t = _re.sub(r'(?is)<(script|style|noscript)[^>]*>.*?</\1>', ' ', t)
+    t = _re.sub(r'(?s)<[^>]+>', ' ', t)
+    return _re.sub(r'\s+', ' ', t).strip()
 
 
 def extract(urls):
@@ -72,5 +106,8 @@ def extract(urls):
                 raise RuntimeError('Kaynak sayfa hata döndürdü.')
             results.append({'url': url, 'title': str(meta.get('title', ''))[:250], 'text': str(data.get('markdown', ''))[:10000]})
         except Exception as e:
-            results.append({'url': url, 'error': str(e) if isinstance(e, (ValueError, RuntimeError)) else 'Sayfa ücretsiz olarak okunamadı.'})
+            try:
+                results.append({'url': url, 'title': '', 'text': _plain_get(url)[:10000]})
+            except Exception:
+                results.append({'url': url, 'error': str(e) if isinstance(e, (ValueError, RuntimeError)) else 'Sayfa ücretsiz olarak okunamadı.'})
     return {'provider': 'Hermes web / Firecrawl anonymous free tier', 'checked_at': _stamp(), 'results': results}
