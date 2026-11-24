@@ -82,6 +82,11 @@ def web_extract(db: Session, user_id: str, urls=None, url: str = "") -> dict:
     return web_free.extract(urls or url)
 
 
+def hermes_task(db: Session, user_id: str, task: str = "") -> dict:
+    from . import hermes_task as ht
+    return ht.start(user_id, task)
+
+
 def prepare_site(db: Session, user_id: str, title: str = "", html: str = "") -> dict:
     if not html or "<" not in html:
         return {"error": "html bos; tek dosyalik tam HTML uret (inline CSS/JS)"}
@@ -103,6 +108,7 @@ TOOL_SPECS = [
     {"type": "function", "function": {"name": "prepare_site", "description": "Save a single-file HTML site draft. Publishing happens ONLY via the user's Telegram confirm button, never by you.", "parameters": {"type": "object", "properties": {"title": {"type": "string"}, "html": {"type": "string"}}, "required": ["title", "html"]}}},
     {"type": "function", "function": {"name": "web_search", "description": "Search the public web (free, anonymous). ALWAYS use for changing facts like weather, exchange rates or news; include the place and date in the query. No account or key needed; returns an error instead of any paid fallback.", "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["query"]}}},
     {"type": "function", "function": {"name": "web_extract", "description": "Read a public web page the user asked about (free, anonymous). Pass the URL(s). Only public http/https links without credentials.", "parameters": {"type": "object", "properties": {"urls": {"type": "array", "items": {"type": "string"}}, "url": {"type": "string"}}}}},
+    {"type": "function", "function": {"name": "hermes_task", "description": "Hand a heavy job (build a web page/app, run a multi-step automation) to the Hermes agent on the user's phone. Runs in the background; the result arrives later as a separate Telegram message. Use only when the user asks for such a build; for small pages use prepare_site.", "parameters": {"type": "object", "properties": {"task": {"type": "string"}}, "required": ["task"]}}},
     {"type": "function", "function": {"name": "generate_image", "description": "Generate an image from a text prompt. The image is sent to the user as a Telegram photo automatically; answer with plain text only.", "parameters": {"type": "object", "properties": {"prompt": {"type": "string"}}, "required": ["prompt"]}}},
 ]
 
@@ -118,4 +124,5 @@ DISPATCH = {
     "web_search": web_search,
     "web_extract": web_extract,
     "generate_image": generate_image,
+    "hermes_task": hermes_task,
 }
