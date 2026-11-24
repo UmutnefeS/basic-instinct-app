@@ -1,0 +1,79 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: instinct
+      POSTGRES_PASSWORD: instinct
+      POSTGRES_DB: instinct
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U instinct -d instinct"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./apps/api
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://instinct:instinct@postgres:5432/instinct}
+      WORKER_URL: ${WORKER_URL:-http://worker:8081}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./prompts:/app/prompts:ro
+
+  worker:
+    build:
+      context: ./apps/worker
+    env_file:
+      - .env
+    environment:
+      API_BASE_URL: ${API_BASE_URL:-http://api:8080}
+    depends_on:
+      - api
+    ports:
+      - "8081:8081"
+    shm_size: "1gb"
+    volumes:
+      - ./prompts:/app/prompts:ro
+
+  web:
+    build:
+      context: ./apps/web
+    env_file:
+      - .env
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: ${API_BASE_URL:-http://localhost:8080}
+      NEXT_PUBLIC_PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
+      API_BASE_URL_INTERNAL: http://api:8080
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
+  telegram-poller:
+    build:
+      context: ./apps/api
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://instinct:instinct@postgres:5432/instinct}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: python -m app.telegram_poller
+    volumes:
+      - ./prompts:/app/prompts:ro
+      - ./jobs:/app/jobs
+
+volumes:
+  postgres-data:

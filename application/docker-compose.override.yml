@@ -1,0 +1,13 @@
+services:
+  api:
+    volumes:
+      - ./jobs:/app/jobs
+    restart: unless-stopped
+  postgres:
+    restart: unless-stopped
+  telegram-poller:
+    restart: unless-stopped
+  web:
+    restart: unless-stopped
+  worker:
+    restart: unless-stopped

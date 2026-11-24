@@ -1,51 +1,13 @@
----
-title: Basic Instinct
-emoji: 🕊️
-colorFrom: gray
-colorTo: yellow
-sdk: docker
-app_port: 7860
-pinned: false
----
+# Instinct2 machine source backup
 
-# Basic Instinct
+Snapshot: 2026-11-24, Europe/Istanbul.
 
-Open-source Instinct-style personal agent. You text it on **Telegram**; this website is the
-control panel (workspace, vault, connectors, trusted people, preferences). Architecture and
-visual system clone the Instinct product family. **Not affiliated** with Spear Street Technology.
-No WhatsApp, no iMessage, no SMS. MIT licensed.
+This branch is a private source backup, not a deployment branch. The default main branch was not changed.
 
-## Run locally (Docker Compose)
+- application/: current source and non-secret manifests from the running Instinct2 application. Includes local Hermes bridge, model routing, group, voice and delivery changes.
+- hermes-local/: local Python changes and additions from the separate Hermes checkout. Base origin: NousResearch/hermes-agent.git, base commit ae2a81ccc00e9b7c06301523e5bb09608397149c (v0.23.2).
+- SHA256SUMS.json: hashes of captured files.
 
-```bash
-cp .env.example .env          # fill TELEGRAM_BOT_TOKEN, OPENAI_API_KEY, VAULT_MASTER_KEY
-docker compose up --build
-# open http://localhost:3000  (web)  /  http://localhost:8080  (api)
-```
+Excluded: API keys, passwords, tokens, .env files, provider credentials, OAuth stores, private gateway capability data, databases, conversation history, jobs, logs, generated applications, dependencies and old backup copies. Known machine-secret values and common credential patterns were checked before upload. No scanner can prove that every possible secret format is absent.
 
-## Run free on Hugging Face Spaces (this repo)
-
-1. Create a free **Docker** Space, push this repo (HTTPS git, no SSH needed).
-2. In Space **Settings → Variables and secrets**, add:
-   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`
-   - `OPENAI_API_KEY` (Groq free `gsk_...` or Nous Portal), `OPENAI_BASE_URL`, `OPENAI_MODEL`
-   - `VAULT_MASTER_KEY` (any long random string), `PUBLIC_BASE_URL=https://<your-space>.hf.space`
-   - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://<your-space>.hf.space/api/connectors/google/callback`
-3. The Space gives you public HTTPS automatically. Set the Telegram webhook:
-   `bash scripts/set-webhook.sh https://<your-space>.hf.space`
-4. Open the Space URL, log in (dev login), link Telegram from Preferences, talk to your agent.
-
-The agent brain runs on a **free** OpenAI-compatible endpoint (Groq `openai/gpt-oss-120b` or
-Nous Portal `:free` models). SQLite keeps everything in one container; no paid database.
-
-## Layout
-
-- `apps/api` — FastAPI (HTTP + Telegram webhook + mail), SQLAlchemy, Fernet vault.
-- `apps/web` — Next.js 15 App Router, static export served by the API.
-- `prompts/ROOT.md` — agent identity. `prompts/WORKER.md` — browser operator (unused in v1).
-
-## Notes
-
-Vault secrets are encrypted at rest; the API and the model only ever see labels + handles + last4.
-Connectors other than Google show "Connect" (coming) in v1. Mail is stored / dry-run until a
-provider key is set.
+This is not a full disaster-recovery image. Restoring a running service additionally requires dependencies, databases and separately held credentials. The upstream Hermes source is not duplicated here. No automatic deployment, model request, Telegram message or service restart was requested by this backup.
