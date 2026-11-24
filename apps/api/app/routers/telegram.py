@@ -366,7 +366,7 @@ def _tts_mp3(text: str):
         enc.set_in_sample_rate(rate)
         enc.set_channels(ch)
         enc.set_quality(2)
-        mp3 = enc.encode(pcm) + enc.flush()
+        mp3 = bytes(enc.encode(pcm) + enc.flush())
         print("[tts] ok bytes=%d" % len(mp3), flush=True)
         return mp3 if len(mp3) > 1000 else None
     except Exception as e:
