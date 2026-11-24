@@ -168,6 +168,11 @@ def run(db: Session, user: User, user_message: str) -> str:
         return "Model is not configured. Set OPENAI_API_KEY."
     from ..routers.bot_policy import istanbul_now
     system = _load_root_prompt() + "\n\n" + _context(db, user) + "\nCurrent Istanbul date and time: " + istanbul_now().isoformat()
+    try:
+        from .web_prefetch import build as _live_build
+        system += _live_build(user_message)
+    except Exception as e:
+        print("[web_prefetch] skipped " + type(e).__name__, flush=True)
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": user_message},
