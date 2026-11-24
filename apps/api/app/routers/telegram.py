@@ -381,10 +381,12 @@ def _send_voice(token: str, chat_id, mp3: bytes, reply_to=None):
                             files={"voice": ("cevap.mp3", mp3, "audio/mpeg")})
             ok = (r.json() or {}).get("ok")
         print("[tts] sendVoice ok=%s" % ok, flush=True)
+        return bool(ok)
     except Exception as e:
         import traceback
         print("[tts] sendVoice failed %s %s" % (type(e).__name__, str(e)[:150]), flush=True)
         print("[tts] tb " + " | ".join(traceback.format_exc().splitlines()[-4:])[:400], flush=True)
+    return False
 
 
 def _handle_message(s, message: dict):
@@ -450,11 +452,14 @@ def _handle_message(s, message: dict):
         reply = root.run(db, user, text)
         if bot_policy.in_test(message):
             reply = reply.replace("@", "")
-        _send_agent_reply(s.telegram_bot_token, chat_id, reply, user.id, reply_to=message.get("message_id"))
-        if voice and reply and len(reply) <= 1000:
-            mp3 = _tts_mp3(reply)  # silent fallback: the text reply above is already sent
+        voice_sent = False
+        if (voice and reply and len(reply) <= 1000 and "data:image" not in reply
+                and not agent_tools.PENDING_IMAGES.get(user.id)):
+            mp3 = _tts_mp3(reply)
             if mp3:
-                _send_voice(s.telegram_bot_token, chat_id, mp3, reply_to=message.get("message_id"))
+                voice_sent = _send_voice(s.telegram_bot_token, chat_id, mp3, reply_to=message.get("message_id"))
+        if not voice_sent:  # long reply, TTS or sendVoice failure, or images: text as before
+            _send_agent_reply(s.telegram_bot_token, chat_id, reply, user.id, reply_to=message.get("message_id"))
         drafts = db.query(Site).filter(Site.user_id == user.id, Site.status == "draft",
                                        Site.notified == False).all()  # noqa: E712
         for d in drafts:
