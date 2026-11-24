@@ -382,7 +382,9 @@ def _send_voice(token: str, chat_id, mp3: bytes, reply_to=None):
             ok = (r.json() or {}).get("ok")
         print("[tts] sendVoice ok=%s" % ok, flush=True)
     except Exception as e:
-        print("[tts] sendVoice failed %s" % type(e).__name__, flush=True)
+        import traceback
+        print("[tts] sendVoice failed %s %s" % (type(e).__name__, str(e)[:150]), flush=True)
+        print("[tts] tb " + " | ".join(traceback.format_exc().splitlines()[-4:])[:400], flush=True)
 
 
 def _handle_message(s, message: dict):
