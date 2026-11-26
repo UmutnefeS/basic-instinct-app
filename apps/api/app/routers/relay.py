@@ -20,6 +20,8 @@ router = APIRouter(prefix="/api/relay", tags=["relay"])
 # Only quick-tunnel hosts are accepted, so this endpoint can never redirect
 # model traffic to an arbitrary server.
 ALLOWED_HOST_SUFFIX = ".trycloudflare.com"
+# Hermes1 fixed public address (Tailscale Funnel). Exact host only, no suffix match.
+ALLOWED_EXACT_HOSTS = {"localhost-0.tailb24614.ts.net"}
 
 
 class RelayUrl(BaseModel):
@@ -36,7 +38,7 @@ def set_relay_url(body: RelayUrl, request: Request):
         raise HTTPException(403, "bad key")
     url = body.base_url.strip().rstrip("/")
     u = urlparse(url)
-    if u.scheme != "https" or not u.hostname or not u.hostname.endswith(ALLOWED_HOST_SUFFIX):
+    if u.scheme != "https" or not u.hostname or not (u.hostname.endswith(ALLOWED_HOST_SUFFIX) or u.hostname in ALLOWED_EXACT_HOSTS):
         raise HTTPException(400, "only https *.trycloudflare.com URLs are accepted")
     db = SessionLocal()
     try:
@@ -61,7 +63,7 @@ def set_agent_url(body: RelayUrl, request: Request):
         raise HTTPException(403, "bad key")
     url = body.base_url.strip().rstrip("/")
     u = urlparse(url)
-    if u.scheme != "https" or not u.hostname or not u.hostname.endswith(ALLOWED_HOST_SUFFIX):
+    if u.scheme != "https" or not u.hostname or not (u.hostname.endswith(ALLOWED_HOST_SUFFIX) or u.hostname in ALLOWED_EXACT_HOSTS):
         raise HTTPException(400, "only https *.trycloudflare.com URLs are accepted")
     db = SessionLocal()
     try:
