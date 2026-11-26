@@ -27,6 +27,7 @@ class RelayUrl(BaseModel):
 
 
 @router.post("/url")
+@router.post("/nous-url")  # alias: Hermes1 push script posts here
 def set_relay_url(body: RelayUrl, request: Request):
     expect = os.getenv("NOUS_RELAY_API_KEY", "").strip()
     if not expect:
