@@ -49,6 +49,43 @@ def _relay_base_url_override(db: Session) -> str:
     return (row.value or "").strip() if row else ""
 
 
+_CHAT_KEY = "chat_history_v1"
+
+
+def _load_history(db: Session, user_id: str, limit: int = 10) -> list:
+    """Son N turu (user+assistant) Memory tablosundan oku."""
+    try:
+        row = (db.query(Memory)
+                 .filter(Memory.user_id == user_id, Memory.key == _CHAT_KEY)
+                 .first())
+        if not row or not row.value:
+            return []
+        import json
+        data = json.loads(row.value)
+        return data[-limit:] if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _save_turn(db: Session, user_id: str, user_text: str, assistant_text: str):
+    """Bir turu (kullanıcı + cevap) kalıcı geçmişe ekle."""
+    try:
+        import json
+        history = _load_history(db, user_id, limit=40)
+        history.append({"role": "user", "content": (user_text or "")[:4000]})
+        history.append({"role": "assistant", "content": (assistant_text or "")[:4000]})
+        row = (db.query(Memory)
+                 .filter(Memory.user_id == user_id, Memory.key == _CHAT_KEY)
+                 .first())
+        if row is None:
+            row = Memory(user_id=user_id, key=_CHAT_KEY, value="")
+        row.value = json.dumps(history[-40:], ensure_ascii=False)
+        db.add(row)
+        db.commit()
+    except Exception:
+        pass
+
+
 def _candidates(db: Session, pid: str, base_url: str, api_key: str, model: str):
     """Primary selection, then Nous :free, then verified free direct models."""
     from ..free_fallback import candidates
@@ -173,10 +210,12 @@ def run(db: Session, user: User, user_message: str) -> str:
         system += _live_build(user_message)
     except Exception as e:
         print("[web_prefetch] skipped " + type(e).__name__, flush=True)
-    messages = [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user_message},
-    ]
+    history = _load_history(db, user.id)
+    messages = (
+        [{"role": "system", "content": system}]
+        + history
+        + [{"role": "user", "content": user_message}]
+    )
     failures = []
     for i, (cpid, cbase, ckey, cmodel) in enumerate(_candidates(db, pid, base_url, api_key, model)):
         try:
@@ -188,5 +227,8 @@ def run(db: Session, user: User, user_message: str) -> str:
         print('[root] completed provider=%s model=%s fallback=%s' % (cpid or 'default', cmodel, i > 0), flush=True)
         if i > 0:
             text = ("Birincil model yanıt veremedi; bu yanıt ücretsiz yedek " + PROVIDERS[cpid]["label"] + " üzerinden geldi.\n\n" + text)
+        _save_turn(db, user.id, user_message, text)
         return text
-    return "Birincil model ve doğrulanmış ücretsiz yedekler yanıt veremedi. Daha sonra yeniden deneyebilirsin."
+    fail_text = "Birincil model ve doğrulanmış ücretsiz yedekler yanıt veremedi. Daha sonra yeniden deneyebilirsin."
+    _save_turn(db, user.id, user_message, fail_text)
+    return fail_text
