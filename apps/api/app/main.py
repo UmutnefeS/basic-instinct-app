@@ -1,6 +1,6 @@
 """FastAPI app: API + Telegram + mail, serves the built Next.js static frontend."""
 import os
-from fastapi import FastAPI
+from fastapi import FastAPI, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
@@ -32,6 +32,25 @@ app.include_router(sites.router)
 @app.on_event("startup")
 def startup():
     init_db()
+
+
+@app.post("/internal/hermes-test")
+def hermes_test(payload: dict, x_test_secret: str = Header(default="")):
+    import hmac
+    sec = os.environ.get("HERMES_TEST_SECRET", "")
+    if not sec or not hmac.compare_digest(sec, x_test_secret):
+        return JSONResponse({"error": "no"}, status_code=403)
+    from .agent import hermes_embed
+    return hermes_embed.run(str(payload.get("task", ""))[:2000])
+
+
+@app.get("/internal/rss")
+def rss_probe(x_test_secret: str = Header(default="")):
+    import hmac, psutil
+    sec = os.environ.get("HERMES_TEST_SECRET", "")
+    if not sec or not hmac.compare_digest(sec, x_test_secret):
+        return JSONResponse({"error": "no"}, status_code=403)
+    return {"self_rss_mb": round(psutil.Process().memory_info().rss / 1048576)}
 
 
 @app.get("/health")

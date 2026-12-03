@@ -1,0 +1,24 @@
+FROM node:22-slim AS web
+WORKDIR /web
+COPY apps/web/package.json ./
+RUN npm install --no-audit --no-fund
+COPY apps/web/ ./
+ENV NEXT_PUBLIC_API_URL=""
+RUN npm run build
+
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY apps/api/requirements.txt ./apps/api/requirements.txt
+RUN pip install --no-cache-dir -r apps/api/requirements.txt
+# Hermes (same fork/commit as Hermes2), no Chromium, no pm lock: add the deps found missing in testing
+RUN git clone --depth 1 https://github.com/UmutnefeS/hermes-agent /opt/hermes && cd /opt/hermes && git rev-parse HEAD > /opt/hermes-commit.txt \
+ && pip install --no-cache-dir ".[all,messaging]" python-dotenv ruamel.yaml psutil rich openai anthropic websockets packaging snowballstemmer \
+ && rm -rf /opt/hermes/.git /opt/hermes/tests /opt/hermes/website
+COPY apps/api/ ./apps/api/
+COPY prompts/ ./prompts/
+COPY --from=web /web/out ./apps/web/out
+ENV PYTHONUNBUFFERED=1 DATABASE_URL=sqlite:////tmp/basic_test.db PORT=7860
+EXPOSE 7860
+WORKDIR /app/apps/api
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT}"]
