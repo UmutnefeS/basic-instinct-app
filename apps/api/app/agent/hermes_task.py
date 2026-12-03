@@ -119,6 +119,8 @@ def _finish(user_id: str, text: str):
 
 
 def _worker(user_id: str, task: str):
+    _t0 = time.time()
+    print("[hermes_task] start chars=%d" % len(task), flush=True)
     try:
         base, key = _endpoint()
         if not base or not key:
@@ -138,10 +140,12 @@ def _worker(user_id: str, task: str):
             _notify(user_id, "Telefondaki Hermes boş yanıt verdi; görevin yapıldığını doğrulayamadım.")
             return
         _finish(user_id, text)
+        print("[hermes_task] done ok=True seconds=%d reply_chars=%d" % (time.time() - _t0, len(text)), flush=True)
     except Exception as e:
         print("[hermes_task] error %s" % type(e).__name__, flush=True)
         _notify(user_id, "Hermes görevi beklenmedik şekilde hata verdi; sonuç yok.")
     finally:
+        print("[hermes_task] end seconds=%d" % (time.time() - _t0), flush=True)
         with _LOCK:
             _RUNNING.pop(user_id, None)
 
