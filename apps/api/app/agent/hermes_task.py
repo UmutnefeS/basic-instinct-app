@@ -26,6 +26,8 @@ GUARD = (
     "Sen telefondaki Hermes ajanısın ve Basic Instinct adına küçük bir görev yapıyorsun. Kurallar: "
     "yalnızca ~/hermes-tasks klasörü altında çalış; telefona zarar verebilecek, sistem ayarlarını değiştiren, "
     "silme/format/root komutları, banka veya kimlik bilgilerine erişim, kişisel dosya okuma, ücretli servis kullanma YASAK. "
+    "İSTİSNA: görev açıkça istiyorsa Hermes skill'lerini kullanabilir ve YALNIZ `hermes cron` ile zamanlanmış iş oluşturabilir, listeleyebilir ve bu görevde oluşturduğun işi silebilirsin; "
+    "cron işi küçük olmalı (en sık 30 dakikada bir), ücretsiz ve anahtar gerektirmeyen araçlarla çalışmalı, teslim hedefini görevde verilen telegram:<id> yap. Başka işleri silme veya değiştirme. "
     "Görev bu kurallarla yapılamazsa nedenini söyle. Bitince Türkçe en çok 6 cümlelik kısa özet yaz. "
     "Görev bir web sayfası/uygulama ise tek dosyalık tam HTML'i (inline CSS/JS) yanıtın sonunda ```html ... ``` bloğu içinde ver; "
     "link, API anahtarı veya gizli bilgi yazma. Gerçekten çalıştırmadığın bir şeyi çalıştırdım deme."
@@ -39,7 +41,9 @@ def _endpoint():
         base = (row.value or "").strip() if row else ""
     finally:
         db.close()
-    base = base or os.getenv("HERMES_AGENT_BASE_URL", "").strip()
+    # Live Hermes1 endpoint (Tailscale Funnel) wins; the DB row (old *.trycloudflare.com
+    # URL pushed by the phone) is only a last-resort fallback. 2026-12-03.
+    base = os.getenv("NOUS_RELAY_BASE_URL", "").strip() or os.getenv("HERMES_AGENT_BASE_URL", "").strip() or base
     key = os.getenv("HERMES_AGENT_API_KEY", "").strip() or os.getenv("NOUS_RELAY_API_KEY", "").strip()
     return base.rstrip("/"), key
 
@@ -147,6 +151,17 @@ def start(user_id: str, task: str) -> dict:
         if user_id in _RUNNING and time.time() - _RUNNING[user_id] < MAX_SECONDS + 60:
             return {"error": "Zaten çalışan bir Hermes görevi var; bitince haber verecek."}
         _RUNNING[user_id] = time.time()
+    try:
+        _db = SessionLocal()
+        try:
+            _u = _db.get(User, user_id)
+            _tg = (_u.telegram_user_id or "") if _u else ""
+        finally:
+            _db.close()
+        if _tg:
+            task = task + "\n\n(Kullanıcının Telegram chat kimliği: telegram:" + _tg + " — cron teslim hedefi gerekiyorsa bunu kullan.)"
+    except Exception:
+        pass
     threading.Thread(target=_worker, args=(user_id, task), daemon=True).start()
     return {"started": True, "note": "Görev telefondaki Hermes'e arka planda verildi; bitince Telegram'a ayrı mesajla özet ve (varsa) site taslağı gelecek. "
                                      "Kullanıcıya sadece başlatıldığını söyle, sonuç uydurma."}
