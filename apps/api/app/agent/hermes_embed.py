@@ -89,7 +89,7 @@ def run(task: str) -> dict:
             return {"ok": False, "error": "Hermes veya model anahtarı kurulu değil."}
         _prepare()
         env = {"PATH": os.environ.get("PATH", ""), "HOME": "/tmp", "HERMES_HOME": HOME, "OPENAI_API_KEY": key,
-               "PYTHONUNBUFFERED": "1", "LANG": "C.UTF-8"}
+               "PYTHONUNBUFFERED": "1", "HERMES_ALLOW_ROOT_GATEWAY": "1", "LANG": "C.UTF-8"}
         t0 = time.time()
         peak = [0.0]
         stop = threading.Event()
