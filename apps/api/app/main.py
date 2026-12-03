@@ -32,6 +32,8 @@ app.include_router(sites.router)
 @app.on_event("startup")
 def startup():
     init_db()
+    from .agent import scheduler
+    scheduler.start()
 
 
 @app.get("/health")
