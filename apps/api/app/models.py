@@ -115,19 +115,3 @@ class MailMessage(Base):
     body: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(20), default="stored")  # stored|dry-run|sent
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-
-
-class ScheduledJob(Base):
-    """DB-backed scheduled job (survives restarts). Runs without a model."""
-    __tablename__ = "scheduled_jobs"
-    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
-    user_id: Mapped[str] = mapped_column(String(32), ForeignKey("users.id"))
-    kind: Mapped[str] = mapped_column(String(20))  # reminder | feed | price
-    title: Mapped[str] = mapped_column(String(120), default="")
-    payload: Mapped[str] = mapped_column(Text, default="{}")
-    schedule: Mapped[str] = mapped_column(String(60))
-    next_run: Mapped[datetime] = mapped_column(DateTime, nullable=True)
-    last_run: Mapped[datetime] = mapped_column(DateTime, nullable=True)
-    last_status: Mapped[str] = mapped_column(String(200), default="")
-    active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

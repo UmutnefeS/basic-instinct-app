@@ -98,11 +98,6 @@ def prepare_site(db: Session, user_id: str, title: str = "", html: str = "") -> 
 
 
 TOOL_SPECS = [
-    {"type": "function", "function": {"name": "skill_list", "description": "List the built-in skill guides (Hermes skills adapted to Basic's own tools).", "parameters": {"type": "object", "properties": {}}}},
-    {"type": "function", "function": {"name": "skill_load", "description": "Load one skill guide by name and follow it using the other tools.", "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}},
-    {"type": "function", "function": {"name": "schedule_create", "description": "Create a persistent scheduled job (survives restarts, sends a Telegram message, no model call). kind=reminder needs text; kind=feed needs feeds (RSS urls) and optional keywords; kind=price needs url, regex (first group = price number) and max_price. schedule is Istanbul time: once:YYYY-MM-DDTHH:MM, daily:HH:MM, weekly:mon:HH:MM or every:30m / every:6h (minimum 30m). This is NOT Hermes cron.", "parameters": {"type": "object", "properties": {"kind": {"type": "string"}, "schedule": {"type": "string"}, "title": {"type": "string"}, "text": {"type": "string"}, "feeds": {"type": "array", "items": {"type": "string"}}, "keywords": {"type": "array", "items": {"type": "string"}}, "url": {"type": "string"}, "regex": {"type": "string"}, "max_price": {"type": "number"}}, "required": ["kind", "schedule"]}}},
-    {"type": "function", "function": {"name": "schedule_list", "description": "List the user's scheduled jobs.", "parameters": {"type": "object", "properties": {}}}},
-    {"type": "function", "function": {"name": "schedule_delete", "description": "Delete a scheduled job by its id (first 4+ characters).", "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}},
     {"type": "function", "function": {"name": "vault_list", "description": "List vault item labels, kinds and handles. Never returns secrets.", "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {"name": "gmail_search", "description": "Search the user's Gmail (read-only). Requires Google connected.", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}}},
     {"type": "function", "function": {"name": "calendar_upcoming", "description": "List upcoming calendar events.", "parameters": {"type": "object", "properties": {}}}},
@@ -117,15 +112,7 @@ TOOL_SPECS = [
     {"type": "function", "function": {"name": "generate_image", "description": "Generate an image from a text prompt. The image is sent to the user as a Telegram photo automatically; answer with plain text only.", "parameters": {"type": "object", "properties": {"prompt": {"type": "string"}}, "required": ["prompt"]}}},
 ]
 
-from .scheduler import schedule_create, schedule_list, schedule_delete
-from .skills import skill_list, skill_load
-
 DISPATCH = {
-    "skill_list": skill_list,
-    "skill_load": skill_load,
-    "schedule_create": schedule_create,
-    "schedule_list": schedule_list,
-    "schedule_delete": schedule_delete,
     "vault_list": vault_list,
     "gmail_search": gmail_search,
     "calendar_upcoming": calendar_upcoming,
