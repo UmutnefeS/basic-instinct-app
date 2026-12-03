@@ -13,7 +13,7 @@ COPY apps/api/requirements.txt ./apps/api/requirements.txt
 RUN pip install --no-cache-dir -r apps/api/requirements.txt
 # Hermes (same fork/commit as Hermes2), no Chromium, no pm lock: add the deps found missing in testing
 RUN git clone --depth 1 https://github.com/UmutnefeS/hermes-agent /opt/hermes && cd /opt/hermes && git rev-parse HEAD > /opt/hermes-commit.txt \
- && pip install --no-cache-dir ".[all,messaging]" python-dotenv ruamel.yaml psutil rich openai anthropic websockets packaging snowballstemmer \
+ && pip install --no-cache-dir -e ".[all,messaging]" python-dotenv ruamel.yaml psutil rich openai anthropic websockets packaging snowballstemmer \
  && rm -rf /opt/hermes/.git /opt/hermes/tests /opt/hermes/website
 COPY apps/api/ ./apps/api/
 COPY prompts/ ./prompts/
