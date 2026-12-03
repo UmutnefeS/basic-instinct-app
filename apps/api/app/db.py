@@ -12,7 +12,7 @@ if url.startswith("sqlite"):
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     engine = create_engine(url, connect_args={"check_same_thread": False})
 else:
-    engine = create_engine(url, pool_pre_ping=True)
+    engine = create_engine(url, pool_pre_ping=True, pool_recycle=240)
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 

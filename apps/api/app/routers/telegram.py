@@ -449,26 +449,38 @@ def _handle_message(s, message: dict):
         if cmd == "/model":
             _send(s.telegram_bot_token, chat_id, _menu_text(user, s), _provider_keyboard(user))
             return {"ok": True}
+        user_id = user.id
         reply = root.run(db, user, text)
         if bot_policy.in_test(message):
             reply = reply.replace("@", "")
         voice_sent = False
         if (voice and reply and len(reply) <= 1000 and "data:image" not in reply
-                and not agent_tools.PENDING_IMAGES.get(user.id)):
+                and not agent_tools.PENDING_IMAGES.get(user_id)):
             mp3 = _tts_mp3(reply)
             if mp3:
                 voice_sent = _send_voice(s.telegram_bot_token, chat_id, mp3, reply_to=message.get("message_id"))
         if not voice_sent:  # long reply, TTS or sendVoice failure, or images: text as before
-            _send_agent_reply(s.telegram_bot_token, chat_id, reply, user.id, reply_to=message.get("message_id"))
-        drafts = db.query(Site).filter(Site.user_id == user.id, Site.status == "draft",
-                                       Site.notified == False).all()  # noqa: E712
-        for d in drafts:
-            d.notified = True
-            db.commit()
-            _send(s.telegram_bot_token, chat_id,
-                  "Site hazır: " + d.title + "\nYayınlarsan sadece sana özel, gizli bir link veririm.",
-                  [[{"text": "Yayınla", "callback_data": "pub:go:" + d.id},
-                    {"text": "Vazgeç", "callback_data": "pub:no:" + d.id}]])
+            _send_agent_reply(s.telegram_bot_token, chat_id, reply, user_id, reply_to=message.get("message_id"))
+        # The model call above can hold this session open for a long time and the
+        # DB may drop the idle connection (PendingRollbackError, 1 Dec 2026). End any
+        # failed transaction first, and never let the draft notice break the reply.
+        try:
+            db.rollback()
+            drafts = db.query(Site).filter(Site.user_id == user_id, Site.status == "draft",
+                                           Site.notified == False).all()  # noqa: E712
+            for d in drafts:
+                d.notified = True
+                db.commit()
+                _send(s.telegram_bot_token, chat_id,
+                      "Site hazır: " + d.title + "\nYayınlarsan sadece sana özel, gizli bir link veririm.",
+                      [[{"text": "Yayınla", "callback_data": "pub:go:" + d.id},
+                        {"text": "Vazgeç", "callback_data": "pub:no:" + d.id}]])
+        except Exception as e:
+            print("[telegram] draft notice skipped: %s" % type(e).__name__)
+            try:
+                db.rollback()
+            except Exception:
+                pass
         return {"ok": True}
     finally:
         db.close()
