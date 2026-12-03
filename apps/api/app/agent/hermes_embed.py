@@ -94,6 +94,7 @@ def run(task: str) -> dict:
         peak = [0.0]
         stop = threading.Event()
         killed = []
+        err = ""
 
         def watch():
             while not stop.is_set():
@@ -112,6 +113,7 @@ def run(task: str) -> dict:
                                capture_output=True, text=True, timeout=TIMEOUT, cwd="/tmp")
             out = (p.stdout or "").strip()
             rc = p.returncode
+            err = (p.stderr or "")[-600:].replace(key, "***")
         except subprocess.TimeoutExpired:
             out, rc = "", -9
             killed.append(-1)
@@ -123,7 +125,7 @@ def run(task: str) -> dict:
         if killed:
             res.update(ok=False, error="Bellek veya süre sınırı aşıldı, iş durduruldu.")
         elif rc != 0 or not out:
-            res.update(ok=False, error="Hermes cevap vermedi (kod %s)." % rc)
+            res.update(ok=False, error="Hermes cevap vermedi (kod %s)." % rc, stderr=err, stdout=out[-300:])
         else:
             res.update(ok=True, text=out[:3500])
         return res
