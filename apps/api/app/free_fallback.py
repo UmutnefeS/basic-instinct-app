@@ -1,5 +1,6 @@
 """Ordered free-only fallback candidates. No private keys or payloads in diagnostics."""
 import logging
+import os
 import time
 import httpx
 from .providers import PROVIDERS, provider_key, provider_base_url
@@ -43,3 +44,13 @@ def candidates(primary,nous_base=None):
         for model in PROVIDERS['milionseek']['models']:
             if model.endswith('-free') and ('milionseek',model) not in seen:
                 seen.add(('milionseek',model));yield ('milionseek',provider_base_url('milionseek'),key,model)
+    # Extra free links (2026-12-04, owner order): milionseek a/b, then Gemini 3.5 flash-lite
+    # on both AI Studio keys. Keys come only from env; Gemini 2.5 is gone (404) and not used.
+    for env in ('MILIONSEEK_API_KEY_A','MILIONSEEK_API_KEY_B'):
+        k=os.getenv(env,'').strip()
+        if k:
+            yield ('milionseek',provider_base_url('milionseek'),k,'deepseek-v4.1-flash-free')
+    for env in ('GEMINI_API_KEY','GOOGLE_API_KEY_UMUTTNEFES'):
+        k=os.getenv(env,'').strip()
+        if k:
+            yield ('gemini',provider_base_url('gemini'),k,'gemini-3.5-flash-lite')
