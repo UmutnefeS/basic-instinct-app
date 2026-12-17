@@ -6,9 +6,11 @@ the system prompt as DATA.
 """
 from __future__ import annotations
 
+import html as _html
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -18,6 +20,72 @@ _FX = re.compile(r'\b(dolar|dolay|euro|avro|sterlin|kur|kurlar\w*|döviz|doviz|a
 _NEWS = re.compile(r'(haber|son dakika|gündem|gundem|manşet|manset|headline|news)', re.I)
 _WEB = re.compile(r'(hava durumu|hava nasıl|hava nasil|bugün ne oldu|maç sonu|mac sonu|skor|fiyat\w*|ara(ştır|stir)\w*|internetten|webden|güncel|guncel|şu an|su an)', re.I)
 _CCY = {'dolar': 'USD', 'usd': 'USD', 'euro': 'EUR', 'avro': 'EUR', 'eur': 'EUR', 'sterlin': 'GBP', 'gbp': 'GBP'}
+
+# TV yayın akışı: tek resmî kaynak. 17 Aralık 2026'da Basic, arama snippet'lerini
+# (Hürriyet/TV+/Onedio) resmî sayfayla birleştirip yanlış saatler verdi.
+_TV_WORDS = re.compile(r'(yay[ıi]n\s*ak[ıi][şs]|yayin\s*akisi|ak[ıi][şs]\s*s[ıi]ras|program(lar)?\b|ne\s+var|neler\s+var|dizi\s*saat|saat\s*ka[çc]ta|tv\s*rehber)', re.I)
+_TV_CHANNELS = (
+    ('atv', re.compile(r'\batv\b', re.I), 'https://www.atv.com.tr/yayin-akisi'),
+)
+_ATV_ITEM = re.compile(r'<div class="item[^"]*">')
+_ATV_TIME = re.compile(r'<span class="time[^"]*">\s*<em>(\d{1,2})\s*<em>:\s*(\d{2})</em>')
+_ATV_TITLE = re.compile(r'<h3>(.*?)</h3>', re.S)
+_ATV_PART = re.compile(r'<span class="part">\s*<text>(.*?)</text>', re.S)
+_TAG = re.compile(r'<[^>]+>')
+
+
+def _istanbul_stamp() -> str:
+    return datetime.now(ZoneInfo('Europe/Istanbul')).strftime('%d.%m.%Y %H:%M')
+
+
+def _plain_text(markup: str) -> str:
+    return _html.unescape(_TAG.sub(' ', markup)).strip()
+
+
+def _tv_rows_atv(markup: str) -> list:
+    """atv.com.tr/yayin-akisi: <div class="item"> -> time span + h3 (+ bölüm)."""
+    rows = []
+    for block in _ATV_ITEM.split(markup)[1:]:
+        t = _ATV_TIME.search(block)
+        n = _ATV_TITLE.search(block)
+        if not (t and n):
+            continue
+        title = re.sub(r'\s+', ' ', _plain_text(n.group(1)))
+        part = _ATV_PART.search(block)
+        if part:
+            extra = re.sub(r'\s+', ' ', _plain_text(part.group(1)))
+            if extra and extra not in title:
+                title = (title + ' ' + extra).strip()
+        rows.append('%02d:%s %s' % (int(t.group(1)), t.group(2), title[:120]))
+    return rows
+
+
+def _tv_schedule(user_text: str) -> str:
+    """Resmî yayın akışı sayfasını çek; liste + çekim saati + kullanım kuralı döndür."""
+    if not _TV_WORDS.search(user_text):
+        return ''
+    for name, rx, url in _TV_CHANNELS:
+        if not rx.search(user_text):
+            continue
+        stamp = _istanbul_stamp()
+        try:
+            with httpx.Client(timeout=20, trust_env=False, follow_redirects=True) as c:
+                r = c.get(url, headers={'User-Agent': 'Mozilla/5.0'})
+                r.raise_for_status()
+                rows = _tv_rows_atv(r.text)
+        except Exception as e:
+            print('[web_prefetch] tv failed %s' % type(e).__name__, flush=True)
+            return ('RESMÎ YAYIN AKIŞI OKUNAMADI (%s, deneme: %s İstanbul). KURAL: Hafızadan veya başka siteden '
+                    'yayın akışı listesi verme; resmî sayfanın okunamadığını açıkça söyle.' % (url, stamp))
+        if len(rows) < 3:
+            return ('RESMÎ YAYIN AKIŞI SAYFASI BEKLENEN LİSTEYİ VERMEDİ (%s, deneme: %s İstanbul). KURAL: '
+                    'Hafızadan veya başka siteden liste verme; doğrulanamadığını söyle.' % (url, stamp))
+        return ('RESMÎ YAYIN AKIŞI - %s (tek resmî kaynak)\nÇekim: %s İstanbul\n%s\n'
+                'KURAL: Yalnız bu listedeki saatleri ve program adlarını kullan. Listede olmayan saat/program ekleme, '
+                'başka sitelerin listesiyle birleştirme, hafızadan tamamlama. Kullanıcı farklı bir kanal sorduysa '
+                'liste verme, resmî sayfayı doğrulamasını söyle. Cevabın sonuna "Kaynak: %s, kontrol %s" yaz.'
+                % (url, stamp, '\n'.join(rows), url, stamp))
+    return ''
 
 
 def _fx(text: str) -> str:
@@ -73,9 +141,12 @@ def build(user_text: str) -> str:
     if not isinstance(user_text, str) or len(user_text) > 600:
         return ''
     parts = []
+    tv = _tv_schedule(user_text)
+    if tv:
+        parts.append(tv)
     for cond, fn in ((_FX.search(user_text), lambda: _fx(user_text)),
                      (_NEWS.search(user_text), _news)):
-        if cond:
+        if cond and not parts:
             try:
                 p = fn()
                 if p:
