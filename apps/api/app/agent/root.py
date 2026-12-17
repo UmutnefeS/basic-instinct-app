@@ -197,6 +197,15 @@ def run(db: Session, user: User, user_message: str) -> str:
         return ('Görsel hazır.' if result.get('ok') else result.get('user_message') or
                 'Ücretsiz görsel hizmeti şu an yanıt vermedi. Görsel oluşturulamadı.')
     s = get_settings()
+    try:  # Yayın akışı: tek resmî kaynak, liste modelden geçmeden gönderilir.
+        from .web_prefetch import tv_answer as _tv_answer
+        tv = _tv_answer(user_message)
+    except Exception as e:
+        print('[web_prefetch] tv_answer skipped ' + type(e).__name__, flush=True)
+        tv = ''
+    if tv:
+        _save_turn(db, user.id, user_message, tv)
+        return tv
     pid, base_url, api_key, model = selection(user, s)
     if not api_key:
         if pid:

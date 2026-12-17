@@ -60,10 +60,10 @@ def _tv_rows_atv(markup: str) -> list:
     return rows
 
 
-def _tv_schedule(user_text: str) -> str:
-    """Resmî yayın akışı sayfasını çek; liste + çekim saati + kullanım kuralı döndür."""
-    if not _TV_WORDS.search(user_text):
-        return ''
+def _tv_fetch(user_text: str):
+    """(url, stamp, rows) for the asked channel, or (url, stamp, None) on failure."""
+    if not _TV_WORDS.search(user_text) or re.search(r'(?i)\b(yar[ıi]n|d[üu]n|sonraki g[üu]n|haftaya)\b', user_text):
+        return None
     for name, rx, url in _TV_CHANNELS:
         if not rx.search(user_text):
             continue
@@ -75,17 +75,43 @@ def _tv_schedule(user_text: str) -> str:
                 rows = _tv_rows_atv(r.text)
         except Exception as e:
             print('[web_prefetch] tv failed %s' % type(e).__name__, flush=True)
-            return ('RESMÎ YAYIN AKIŞI OKUNAMADI (%s, deneme: %s İstanbul). KURAL: Hafızadan veya başka siteden '
-                    'yayın akışı listesi verme; resmî sayfanın okunamadığını açıkça söyle.' % (url, stamp))
-        if len(rows) < 3:
-            return ('RESMÎ YAYIN AKIŞI SAYFASI BEKLENEN LİSTEYİ VERMEDİ (%s, deneme: %s İstanbul). KURAL: '
-                    'Hafızadan veya başka siteden liste verme; doğrulanamadığını söyle.' % (url, stamp))
-        return ('RESMÎ YAYIN AKIŞI - %s (tek resmî kaynak)\nÇekim: %s İstanbul\n%s\n'
-                'KURAL: Yalnız bu listedeki saatleri ve program adlarını kullan. Listede olmayan saat/program ekleme, '
-                'başka sitelerin listesiyle birleştirme, hafızadan tamamlama. Kullanıcı farklı bir kanal sorduysa '
-                'liste verme, resmî sayfayı doğrulamasını söyle. Cevabın sonuna "Kaynak: %s, kontrol %s" yaz.'
-                % (url, stamp, '\n'.join(rows), url, stamp))
-    return ''
+            return (url, stamp, None)
+        return (url, stamp, rows if len(rows) >= 3 else None)
+    return None
+
+
+def tv_answer(user_text: str) -> str:
+    """Hazır cevap: resmî yayın akışı. Model liste satırlarını kaydırdığı için
+    (17 Ara 2026: 06:00 Hercai'yi 08:00'e taşıdı) liste modelden geçmeden gönderilir."""
+    got = _tv_fetch(user_text)
+    if not got:
+        return ''
+    url, stamp, rows = got
+    now = datetime.now(ZoneInfo('Europe/Istanbul'))
+    months = ('Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık')
+    days = ('Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar')
+    day = '%d %s %d, %s' % (now.day, months[now.month - 1], now.year, days[now.weekday()])
+    if not rows:
+        return ('%s yayın akışı sayfasını şu an okuyamadım (deneme: %s). Hafızadan veya başka siteden liste '
+                'vermiyorum; birazdan tekrar sorabilirsin.' % (url, stamp))
+    return ('%s yayın akışı (%s, kontrol %s):\n\n%s\n\nKaynak: %s (resmî sayfa)'
+            % (url.split('/')[2].replace('www.', ''), day, stamp, '\n'.join(rows), url))
+
+
+def _tv_schedule(user_text: str) -> str:
+    """Resmî yayın akışını DATA bloğu olarak ver (model yolu için yedek)."""
+    got = _tv_fetch(user_text)
+    if not got:
+        return ''
+    url, stamp, rows = got
+    if not rows:
+        return ('RESMÎ YAYIN AKIŞI OKUNAMADI (%s, deneme: %s İstanbul). KURAL: Hafızadan veya başka siteden '
+                'yayın akışı listesi verme; resmî sayfanın okunamadığını açıkça söyle.' % (url, stamp))
+    return ('RESMÎ YAYIN AKIŞI - %s (tek resmî kaynak)\nÇekim: %s İstanbul\n%s\n'
+            'KURAL: Yalnız bu listedeki saatleri ve program adlarını kullan. Listede olmayan saat/program ekleme, '
+            'başka sitelerin listesiyle birleştirme, hafızadan tamamlama, satır atlama veya saat kaydırma yok. '
+            'Cevabın sonuna "Kaynak: %s, kontrol %s" yaz.'
+            % (url, stamp, '\n'.join(rows), url, stamp))
 
 
 def _fx(text: str) -> str:
