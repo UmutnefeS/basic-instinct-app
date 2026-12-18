@@ -40,6 +40,11 @@ def retain(content: str) -> bool:
     text = (content or "").strip()
     if not text or not configured():
         return False
+    # Hindsight'in cikarim adimi baglamsiz/kisa metni (or. tek bir kod) dusurebiliyor:
+    # 19 Aralik testinde "BASIC-TEST-4421" tek basina 0 kayit uretti. Kisa metni tek
+    # cumleye ceviriyoruz ki hatirlanabilsin.
+    if len(text.split()) < 4:
+        text = "Mustafa şunu kaydetti: " + text
     url = _base() + "/v1/default/banks/" + BANK + "/memories"
     try:
         with httpx.Client(timeout=TIMEOUT) as client:
