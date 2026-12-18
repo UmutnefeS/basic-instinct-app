@@ -9,6 +9,7 @@ from ..db import SessionLocal
 from ..config import get_settings
 from ..models import User, Session as Sess, Site
 from ..agent import root
+from .. import hindsight
 from ..agent import tools as agent_tools
 from . import bot_group, bot_policy
 from ..providers import PROVIDERS, provider_key, describe_current, current_pair, visible_models
@@ -445,6 +446,34 @@ def _handle_message(s, message: dict):
                 return {"ok": True}
             text = heard
             _send(s.telegram_bot_token, chat_id, "🎤 Anladığım: " + heard[:500], reply_to=message.get("message_id"))
+        # Ortak hafiza kisayollari: !k <metin> kaydeder, !h <soru> hatirlar.
+        # Baska mesajlarda hafiza okunmaz/yazilmaz (sadece bu iki onek).
+        mem = text.strip()
+        if mem[:2].lower() in ("!k", "!h"):
+            kind = mem[:2].lower()
+            rest = mem[2:].strip()
+            reply_to = message.get("message_id")
+            if not rest:
+                _send(s.telegram_bot_token, chat_id,
+                      "Kullanım: !k <kaydedilecek metin> ya da !h <sorulacak şey>", reply_to=reply_to)
+                return {"ok": True}
+            if not hindsight.configured():
+                _send(s.telegram_bot_token, chat_id, "hafıza şu an erişilemiyor", reply_to=reply_to)
+                return {"ok": True}
+            if kind == "!k":
+                saved = hindsight.retain(rest)
+                _send(s.telegram_bot_token, chat_id,
+                      "Kaydettim." if saved else "hafıza şu an erişilemiyor", reply_to=reply_to)
+            else:
+                hits = hindsight.recall(rest)
+                if hits is None:
+                    answer = "hafıza şu an erişilemiyor"
+                elif not hits:
+                    answer = "Hafızada bununla ilgili bir kayıt bulamadım."
+                else:
+                    answer = " ".join(hits)[:700]
+                _send(s.telegram_bot_token, chat_id, answer, reply_to=reply_to)
+            return {"ok": True}
         cmd = text.strip().split(" ", 1)[0].split("@", 1)[0].lower()
         if cmd == "/model":
             _send(s.telegram_bot_token, chat_id, _menu_text(user, s), _provider_keyboard(user))

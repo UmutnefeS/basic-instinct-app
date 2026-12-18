@@ -31,6 +31,9 @@ class Settings:
         self.session_secret = os.getenv("SESSION_SECRET", "dev-insecure-secret-change-me")
         self.cloudflare_api_token = os.getenv("CLOUDFLARE_API_TOKEN", "")
         self.invite_cap = int(os.getenv("INVITE_CAP", "25"))
+        # Ortak hafiza (Hindsight REST). Anahtar kodda degil, Render env'inde.
+        self.hindsight_url = os.getenv("HINDSIGHT_URL", "")
+        self.hindsight_api_key = os.getenv("HINDSIGHT_API_KEY", "")
 
 
 @lru_cache
