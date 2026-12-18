@@ -16,7 +16,7 @@ import httpx
 from .config import get_settings
 
 BANK = "hermes"
-TIMEOUT = 25
+TIMEOUT = 40
 
 
 def _base() -> str:
@@ -28,6 +28,20 @@ def _headers() -> dict:
         "Authorization": "Bearer " + (get_settings().hindsight_api_key or ""),
         "Content-Type": "application/json",
     }
+
+
+def _post(url: str, payload: dict):
+    """POST with one retry: Funnel ucu (telefon uzerinden) ara sira TLS el sikismasinda
+    zaman asimina dusuyor; tek deneme kullanicayi bosuna hataya dusuruyor."""
+    last = None
+    for attempt in (1, 2):
+        try:
+            with httpx.Client(timeout=TIMEOUT) as client:
+                return client.post(url, headers=_headers(), json=payload)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout) as e:
+            last = e
+            print("[hindsight] deneme %d basarisiz %s" % (attempt, type(e).__name__), flush=True)
+    raise last
 
 
 def configured() -> bool:
@@ -47,8 +61,7 @@ def retain(content: str) -> bool:
         text = "Mustafa şunu kaydetti: " + text
     url = _base() + "/v1/default/banks/" + BANK + "/memories"
     try:
-        with httpx.Client(timeout=TIMEOUT) as client:
-            r = client.post(url, headers=_headers(), json={"items": [{"content": text}], "async": False})
+        r = _post(url, {"items": [{"content": text}], "async": False})
         ok = r.status_code < 300
         print("[hindsight] retain status=%s ok=%s chars=%d" % (r.status_code, ok, len(text)), flush=True)
         return ok
@@ -64,8 +77,7 @@ def recall(query: str, limit: int = 5) -> list[str] | None:
         return None
     url = _base() + "/v1/default/banks/" + BANK + "/memories/recall"
     try:
-        with httpx.Client(timeout=TIMEOUT) as client:
-            r = client.post(url, headers=_headers(), json={"query": q})
+        r = _post(url, {"query": q})
         if r.status_code >= 300:
             print("[hindsight] recall status=%s" % r.status_code, flush=True)
             return None
