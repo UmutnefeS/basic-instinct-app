@@ -1,4 +1,5 @@
 #!/bin/sh
+echo "[ts-start] boot authkey_present=$([ -n "${TS_AUTHKEY:-}" ] && echo yes || echo no) exit_node=${TS_EXIT_NODE:-none} host=${TS_HOSTNAME:-none}"
 # Start a userspace Tailscale node when TS_AUTHKEY is set, then run the app.
 if [ -n "$TS_AUTHKEY" ]; then
   mkdir -p /tmp/tsstate
