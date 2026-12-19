@@ -10,5 +10,6 @@ if [ -n "$TS_AUTHKEY" ]; then
   tailscale --socket=/tmp/ts.sock up --authkey="$TS_AUTHKEY" \
     --hostname="${TS_HOSTNAME:-basic-instinct}" --accept-dns=false $EXIT_ARGS || true
   tailscale --socket=/tmp/ts.sock status 2>&1 | head -10
+if [ -n "${TS_EXIT_NODE:-}" ]; then echo "[tailscale] egress-ip: $(curl -sS --max-time 20 --socks5 127.0.0.1:1055 https://api.ipify.org 2>&1)"; fi
 fi
 exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-7860}"
