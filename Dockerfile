@@ -10,6 +10,11 @@ RUN npm run build
 # --- Stage 2: Python runtime serving API + static frontend ---
 FROM python:3.12-slim
 WORKDIR /app
+# Ortak skill deposu icin git + ssh istemcisi (start-with-skills.sh kullanir).
+RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+COPY start-with-skills.sh /app/start-with-skills.sh
+RUN chmod 0755 /app/start-with-skills.sh
 COPY apps/api/requirements.txt ./apps/api/requirements.txt
 RUN pip install --no-cache-dir -r apps/api/requirements.txt
 COPY apps/api/ ./apps/api/
